@@ -227,12 +227,13 @@ object ExcelReportGenerator {
         sb.append("""<cols>""")
         sb.append("""<col min="1" max="1" width="14" customWidth="1"/>""") // Date
         sb.append("""<col min="2" max="2" width="13" customWidth="1"/>""") // Type
-        sb.append("""<col min="3" max="3" width="28" customWidth="1"/>""") // Party
+        sb.append("""<col min="3" max="3" width="26" customWidth="1"/>""") // Party
         sb.append("""<col min="4" max="4" width="14" customWidth="1"/>""") // Mode
         sb.append("""<col min="5" max="5" width="20" customWidth="1"/>""") // Paid By
-        sb.append("""<col min="6" max="6" width="30" customWidth="1"/>""") // Notes
-        sb.append("""<col min="7" max="7" width="16" customWidth="1"/>""") // Amount Received
-        sb.append("""<col min="8" max="8" width="16" customWidth="1"/>""") // Amount Paid
+        sb.append("""<col min="6" max="6" width="28" customWidth="1"/>""") // Notes
+        sb.append("""<col min="7" max="7" width="24" customWidth="1"/>""") // Tags
+        sb.append("""<col min="8" max="8" width="16" customWidth="1"/>""") // Amount Received
+        sb.append("""<col min="9" max="9" width="16" customWidth="1"/>""") // Amount Paid
         sb.append("""</cols>""")
 
         sb.append("""<sheetData>""")
@@ -326,8 +327,9 @@ object ExcelReportGenerator {
         sb.append("""<c r="D$rowNum" s="3" t="inlineStr"><is><t>Mode</t></is></c>""")
         sb.append("""<c r="E$rowNum" s="3" t="inlineStr"><is><t>Paid By</t></is></c>""")
         sb.append("""<c r="F$rowNum" s="3" t="inlineStr"><is><t>Notes / Memo</t></is></c>""")
-        sb.append("""<c r="G$rowNum" s="3" t="inlineStr"><is><t>Received (₹)</t></is></c>""")
-        sb.append("""<c r="H$rowNum" s="3" t="inlineStr"><is><t>Paid (₹)</t></is></c>""")
+        sb.append("""<c r="G$rowNum" s="3" t="inlineStr"><is><t>Tags</t></is></c>""")
+        sb.append("""<c r="H$rowNum" s="3" t="inlineStr"><is><t>Received (₹)</t></is></c>""")
+        sb.append("""<c r="I$rowNum" s="3" t="inlineStr"><is><t>Paid (₹)</t></is></c>""")
         sb.append("""</row>""")
         rowNum++
 
@@ -335,7 +337,7 @@ object ExcelReportGenerator {
         if (transactions.isEmpty()) {
             sb.append("""<row r="$rowNum">""")
             sb.append("""<c r="A$rowNum" s="4" t="inlineStr"><is><t>No transactions recorded for the selected filter.</t></is></c>""")
-            for (col in listOf("B", "C", "D", "E", "F", "G", "H")) {
+            for (col in listOf("B", "C", "D", "E", "F", "G", "H", "I")) {
                 sb.append("""<c r="$col$rowNum" s="4"/>""")
             }
             sb.append("""</row>""")
@@ -350,6 +352,7 @@ object ExcelReportGenerator {
                 val handlerName = members[txn.paidByUid]?.name?.ifBlank { members[txn.paidByUid]?.email } ?: "Partner"
                 val paidByStr = escapeXml(handlerName)
                 val noteStr = escapeXml(txn.note ?: "")
+                val tagsStr = escapeXml(TagUtils.formatTagsForReport(txn.tags))
 
                 sb.append("""<row r="$rowNum">""")
                 sb.append("""<c r="A$rowNum" s="8" t="inlineStr"><is><t>$dateStr</t></is></c>""")
@@ -359,13 +362,14 @@ object ExcelReportGenerator {
                 sb.append("""<c r="D$rowNum" s="8" t="inlineStr"><is><t>$modeStr</t></is></c>""")
                 sb.append("""<c r="E$rowNum" s="4" t="inlineStr"><is><t>$paidByStr</t></is></c>""")
                 sb.append("""<c r="F$rowNum" s="4" t="inlineStr"><is><t>$noteStr</t></is></c>""")
+                sb.append("""<c r="G$rowNum" s="4" t="inlineStr"><is><t>$tagsStr</t></is></c>""")
 
                 if (isIncome) {
-                    sb.append("""<c r="G$rowNum" s="5"><v>${txn.amount}</v></c>""")
-                    sb.append("""<c r="H$rowNum" s="4"/>""")
+                    sb.append("""<c r="H$rowNum" s="5"><v>${txn.amount}</v></c>""")
+                    sb.append("""<c r="I$rowNum" s="4"/>""")
                 } else {
-                    sb.append("""<c r="G$rowNum" s="4"/>""")
-                    sb.append("""<c r="H$rowNum" s="6"><v>${txn.amount}</v></c>""")
+                    sb.append("""<c r="H$rowNum" s="4"/>""")
+                    sb.append("""<c r="I$rowNum" s="6"><v>${txn.amount}</v></c>""")
                 }
 
                 sb.append("""</row>""")

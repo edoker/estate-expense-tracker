@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,6 +64,7 @@ import com.example.data.model.Expense
 import com.example.data.model.ExpenseAttachment
 import com.example.data.model.ProjectMember
 import com.example.data.util.AttachmentManager
+import com.example.data.util.TagUtils
 import com.example.data.util.formatDate
 import com.example.ui.components.PartnerBottomSheet
 import com.example.ui.components.PartnerIcon
@@ -74,7 +77,7 @@ import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ExpenseFormDialog(
     projectId: String,
@@ -82,8 +85,13 @@ fun ExpenseFormDialog(
     targetExpenseId: String = "",
     initialType: String = initialExpense?.type ?: "GAVE",
     members: Map<String, ProjectMember>,
+    projectTags: List<String> = emptyList(),
+    allExpenses: List<Expense> = emptyList(),
     currentUserId: String,
     currentUserName: String,
+    onCreateTag: (rawTagName: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _ -> },
+    onRenameTag: (oldTag: String, newTag: String, onResult: (Result<Pair<String, Int>>) -> Unit) -> Unit = { _, _, _ -> },
+    onDeleteTag: (tagName: String, usageCount: Int, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (
         supplierName: String,
@@ -94,6 +102,7 @@ fun ExpenseFormDialog(
         note: String?,
         type: String,
         paymentMode: String,
+        tags: List<String>,
         attachments: List<ExpenseAttachment>,
         expenseId: String
     ) -> Unit
@@ -135,6 +144,16 @@ fun ExpenseFormDialog(
             if (initialExpense != null) addAll(initialExpense.attachments)
         }
     }
+
+    val selectedTags = remember {
+        mutableStateListOf<String>().apply {
+            if (initialExpense != null) {
+                addAll(TagUtils.normalizeTagList(initialExpense.tags))
+            }
+        }
+    }
+    var showTagPickerSheet by remember { mutableStateOf(false) }
+    var showManageTagsSheet by remember { mutableStateOf(false) }
 
     var isUploading by remember { mutableStateOf(false) }
     var uploadErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -661,6 +680,67 @@ fun ExpenseFormDialog(
             )
 
             // -------------------------------------------------------------
+            // Optional Tags (Shared Project Tags)
+            // -------------------------------------------------------------
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(dimens.cardRadius))
+                    .background(colors.surface)
+                    .border(dimens.standardBorder, colors.border, RoundedCornerShape(dimens.cardRadius))
+                    .padding(14.dp)
+                    .testTag("expense_tags_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "TAGS (OPTIONAL)",
+                    style = typography.smallLabel,
+                    color = colors.textMuted
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    selectedTags.forEach { tag ->
+                        RemovableTagPill(
+                            tag = tag,
+                            onRemove = { selectedTags.remove(tag) }
+                        )
+                    }
+
+                    // Dashed "+ ADD TAG" button
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surface)
+                            .dashedRoundedBorder(
+                                strokeWidth = 1.5.dp,
+                                color = colors.accent,
+                                cornerRadius = 10.dp
+                            )
+                            .clickable { showTagPickerSheet = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("add_tag_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PartnerIcon(
+                            type = PartnerIconType.PLUS,
+                            tint = colors.accent,
+                            size = 15.dp
+                        )
+                        Text(
+                            text = "ADD TAG",
+                            style = typography.smallLabel.copy(fontSize = 12.sp),
+                            color = colors.accent
+                        )
+                    }
+                }
+            }
+
+            // -------------------------------------------------------------
             // Attachments Row ("+ Attach", up to 5, JPG/PNG/PDF)
             // -------------------------------------------------------------
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -805,6 +885,7 @@ fun ExpenseFormDialog(
                             note.trim().ifBlank { null },
                             type,
                             paymentMode,
+                            TagUtils.normalizeTagList(selectedTags.toList()),
                             attachedFiles.toList(),
                             effectiveExpenseId
                         )
@@ -813,6 +894,49 @@ fun ExpenseFormDialog(
                 testTag = "save_expense_button"
             )
         }
+    }
+
+    if (showTagPickerSheet) {
+        TagPickerBottomSheet(
+            projectTags = projectTags,
+            allExpenses = allExpenses,
+            initialSelectedTags = selectedTags.toList(),
+            onCreateTag = onCreateTag,
+            onOpenManageTags = {
+                showTagPickerSheet = false
+                showManageTagsSheet = true
+            },
+            onDismiss = { showTagPickerSheet = false },
+            onConfirmSelection = { picked ->
+                selectedTags.clear()
+                selectedTags.addAll(TagUtils.normalizeTagList(picked))
+                showTagPickerSheet = false
+            }
+        )
+    }
+
+    if (showManageTagsSheet) {
+        ManageTagsBottomSheet(
+            projectTags = projectTags,
+            allExpenses = allExpenses,
+            onCreateTag = onCreateTag,
+            onRenameTag = { oldTag, newTag, onResult ->
+                onRenameTag(oldTag, newTag) { result ->
+                    result.onSuccess { (normalizedNew, _) ->
+                        val idx = selectedTags.indexOfFirst { it.equals(oldTag, ignoreCase = true) }
+                        if (idx >= 0) {
+                            selectedTags[idx] = normalizedNew
+                            val deduped = selectedTags.distinct()
+                            selectedTags.clear()
+                            selectedTags.addAll(deduped)
+                        }
+                    }
+                    onResult(result)
+                }
+            },
+            onDeleteTag = onDeleteTag,
+            onDismiss = { showManageTagsSheet = false }
+        )
     }
 
     if (showDatePicker) {

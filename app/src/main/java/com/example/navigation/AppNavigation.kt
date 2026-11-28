@@ -178,11 +178,20 @@ fun AppNavigation(
                         operationMessage = operationMessage,
                         onSelectTab = { detailViewModel.selectTab(it) },
                         onGenerateExpenseId = { detailViewModel.generateExpenseId() },
-                        onCreateExpense = { supplier, phone, amount, date, paidBy, note, type, mode, attachments, expenseId ->
-                            detailViewModel.createExpense(supplier, phone, amount, date, paidBy, note, type, mode, attachments, expenseId) {}
+                        onCreateExpense = { supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments, expenseId ->
+                            detailViewModel.createExpense(supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments, expenseId) {}
                         },
-                        onUpdateExpense = { oldExpense, supplier, phone, amount, date, paidBy, note, type, mode, attachments ->
-                            detailViewModel.updateExpense(oldExpense, supplier, phone, amount, date, paidBy, note, type, mode, attachments) {}
+                        onUpdateExpense = { oldExpense, supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments ->
+                            detailViewModel.updateExpense(oldExpense, supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments) {}
+                        },
+                        onCreateTag = { rawTag, onResult ->
+                            detailViewModel.createTag(rawTag, onResult)
+                        },
+                        onRenameTag = { oldTag, newTag, onResult ->
+                            detailViewModel.renameTag(oldTag, newTag, onResult)
+                        },
+                        onDeleteTag = { tagName, usageCount, onResult ->
+                            detailViewModel.deleteTag(tagName, usageCount, onResult)
                         },
                         onDeleteExpense = { expense ->
                             detailViewModel.softDeleteExpense(expense) {}

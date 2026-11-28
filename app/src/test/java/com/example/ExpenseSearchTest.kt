@@ -2,8 +2,11 @@ package com.example
 
 import com.example.data.model.Expense
 import com.example.data.model.ProjectMember
+import com.example.data.util.TagMatchMode
+import com.example.data.util.TagUtils
 import com.example.data.util.matchesAmount
 import com.example.data.util.matchesExpenseSearch
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,7 +22,8 @@ class ExpenseSearchTest {
         enteredByUid = "user_partner_1",
         note = "Pillar foundation concrete mix load 1",
         type = "GAVE",
-        paymentMode = "Netbanking"
+        paymentMode = "Netbanking",
+        tags = listOf("cement", "labour")
     )
 
     private val sampleIncome = Expense(
@@ -130,5 +134,42 @@ class ExpenseSearchTest {
         assertTrue(matchesAmount(1500.0, "₹ 1,500"))
         assertTrue(matchesAmount(250.75, "250.75"))
         assertFalse(matchesAmount(500.0, "800"))
+    }
+
+    @Test
+    fun search_byTags_matchesWithOrWithoutHash() {
+        assertTrue(matchesExpenseSearch(sampleExpense, "labour", members))
+        assertTrue(matchesExpenseSearch(sampleExpense, "#labour", members))
+        assertTrue(matchesExpenseSearch(sampleExpense, "#CEMENT", members))
+        assertFalse(matchesExpenseSearch(sampleExpense, "#electrical", members))
+    }
+
+    @Test
+    fun tagUtils_normalizationAndFormatting() {
+        assertEquals("cement", TagUtils.normalizeTagName("  #Cement  "))
+        assertEquals("site work", TagUtils.normalizeTagName("##Site   Work"))
+        assertEquals("", TagUtils.normalizeTagName("   ###   "))
+        assertEquals(
+            listOf("cement", "labour"),
+            TagUtils.normalizeTagList(listOf(" #Cement ", "CEMENT", "labour", "", "   "))
+        )
+        assertEquals("#cement, #labour", TagUtils.formatTagsForReport(listOf("cement", "labour")))
+        assertEquals("", TagUtils.formatTagsForReport(emptyList()))
+    }
+
+    @Test
+    fun tagUtils_matchesTagFilter_anyAndAllModes() {
+        val tags = listOf("cement", "labour")
+        // Empty selection matches everything
+        assertTrue(TagUtils.matchesTagFilter(emptyList(), emptySet(), TagMatchMode.ANY))
+        assertTrue(TagUtils.matchesTagFilter(emptyList(), emptySet(), TagMatchMode.ALL))
+
+        // ANY mode
+        assertTrue(TagUtils.matchesTagFilter(tags, setOf("cement", "stone"), TagMatchMode.ANY))
+        assertFalse(TagUtils.matchesTagFilter(tags, setOf("stone", "electrical"), TagMatchMode.ANY))
+
+        // ALL mode
+        assertTrue(TagUtils.matchesTagFilter(tags, setOf("cement", "labour"), TagMatchMode.ALL))
+        assertFalse(TagUtils.matchesTagFilter(tags, setOf("cement", "stone"), TagMatchMode.ALL))
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -51,6 +52,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseAttachment
 import com.example.data.model.ProjectMember
+import com.example.data.util.TagMatchMode
+import com.example.data.util.TagUtils
 import com.example.data.util.formatDate
 import com.example.data.util.formatIndianCurrency
 import com.example.data.util.matchesExpenseSearch
@@ -76,6 +79,7 @@ enum class LedgerFilter {
 fun ExpensesTab(
     projectId: String,
     expenses: List<Expense>,
+    projectTags: List<String>,
     members: Map<String, ProjectMember>,
     currentUserId: String,
     currentUserName: String,
@@ -89,6 +93,7 @@ fun ExpensesTab(
         note: String?,
         type: String,
         paymentMode: String,
+        tags: List<String>,
         attachments: List<ExpenseAttachment>,
         expenseId: String
     ) -> Unit,
@@ -102,8 +107,12 @@ fun ExpensesTab(
         note: String?,
         type: String,
         paymentMode: String,
+        tags: List<String>,
         attachments: List<ExpenseAttachment>
     ) -> Unit,
+    onCreateTag: (rawTagName: String, onResult: (Result<String>) -> Unit) -> Unit,
+    onRenameTag: (oldTag: String, newTag: String, onResult: (Result<Pair<String, Int>>) -> Unit) -> Unit,
+    onDeleteTag: (tagName: String, usageCount: Int, onResult: (Result<Unit>) -> Unit) -> Unit,
     onDeleteExpense: (expense: Expense) -> Unit,
     onRemoveAttachment: (expense: Expense, attachment: ExpenseAttachment) -> Unit,
     onExpenseClick: (Expense) -> Unit = {}
@@ -113,9 +122,13 @@ fun ExpensesTab(
     val dimens = PartnerTheme.dimens
 
     var showAddSheet by remember { mutableStateOf(false) }
+    var showTagFilterSheet by remember { mutableStateOf(false) }
+    var showManageTagsSheet by remember { mutableStateOf(false) }
 
     var activeFilter by remember { mutableStateOf(LedgerFilter.ALL) }
     var selectedMemberUid by remember { mutableStateOf<String?>(null) }
+    var selectedFilterTags by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var tagMatchMode by remember { mutableStateOf(TagMatchMode.ANY) }
     var memberFilterMenuExpanded by remember { mutableStateOf(false) }
     var partnerBreakdownExpanded by remember { mutableStateOf(false) }
 
@@ -129,7 +142,7 @@ fun ExpensesTab(
     }
     val netBalance = totalGot - totalGave
 
-    val filteredExpenses = remember(expenses, activeFilter, selectedMemberUid, searchQuery) {
+    val filteredExpenses = remember(expenses, activeFilter, selectedMemberUid, selectedFilterTags, tagMatchMode, searchQuery) {
         expenses.filter { txn ->
             val matchesType = when (activeFilter) {
                 LedgerFilter.ALL -> true
@@ -137,8 +150,9 @@ fun ExpensesTab(
                 LedgerFilter.GOT -> txn.isIncome
             }
             val matchesMember = selectedMemberUid == null || txn.paidByUid == selectedMemberUid
+            val matchesTags = TagUtils.matchesTagFilter(txn.tags, selectedFilterTags, tagMatchMode)
             val matchesSearch = matchesExpenseSearch(txn, searchQuery, members)
-            matchesType && matchesMember && matchesSearch
+            matchesType && matchesMember && matchesTags && matchesSearch
         }
     }
 
@@ -332,7 +346,7 @@ fun ExpensesTab(
                     PartnerSearchBar(
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
-                        placeholder = "Search amount, paid to, note...",
+                        placeholder = "Search amount, paid to, note, tag...",
                         modifier = Modifier.testTag("expenses_search_bar"),
                         onClear = { searchQuery = "" }
                     )
@@ -371,102 +385,206 @@ fun ExpensesTab(
             }
 
             // -----------------------------------------------------------------
-            // Filter Chips: All, Gave, Got, Member dropdown with counts
+            // Two-Row Filter Layout:
+            // Row 1: All N | Gave N | Got N
+            // Row 2: Member: All ▾ | # Tags [N] ▾
+            // Plus active tag filter summary bar when tags are selected
             // -----------------------------------------------------------------
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val countAll = remember(expenses, selectedMemberUid, searchQuery) {
-                        expenses.count { txn ->
+                    val baseMatchesWithoutType = remember(expenses, selectedMemberUid, selectedFilterTags, tagMatchMode, searchQuery) {
+                        expenses.filter { txn ->
                             (selectedMemberUid == null || txn.paidByUid == selectedMemberUid) &&
-                            matchesExpenseSearch(txn, searchQuery, members)
+                                TagUtils.matchesTagFilter(txn.tags, selectedFilterTags, tagMatchMode) &&
+                                matchesExpenseSearch(txn, searchQuery, members)
                         }
                     }
-                    val countGave = remember(expenses, selectedMemberUid, searchQuery) {
-                        expenses.count { txn ->
-                            !txn.isIncome &&
-                            (selectedMemberUid == null || txn.paidByUid == selectedMemberUid) &&
-                            matchesExpenseSearch(txn, searchQuery, members)
-                        }
-                    }
-                    val countGot = remember(expenses, selectedMemberUid, searchQuery) {
-                        expenses.count { txn ->
-                            txn.isIncome &&
-                            (selectedMemberUid == null || txn.paidByUid == selectedMemberUid) &&
-                            matchesExpenseSearch(txn, searchQuery, members)
-                        }
-                    }
+                    val countAll = baseMatchesWithoutType.size
+                    val countGave = baseMatchesWithoutType.count { !it.isIncome }
+                    val countGot = baseMatchesWithoutType.count { it.isIncome }
 
-                    PartnerChip(
-                        label = "All $countAll",
-                        selected = activeFilter == LedgerFilter.ALL,
-                        onClick = { activeFilter = LedgerFilter.ALL },
-                        variant = PartnerChipVariant.DEFAULT,
-                        testTag = "filter_chip_all"
-                    )
-
-                    PartnerChip(
-                        label = "Gave $countGave",
-                        selected = activeFilter == LedgerFilter.GAVE,
-                        onClick = { activeFilter = LedgerFilter.GAVE },
-                        variant = PartnerChipVariant.GAVE,
-                        testTag = "filter_chip_gave"
-                    )
-
-                    PartnerChip(
-                        label = "Got $countGot",
-                        selected = activeFilter == LedgerFilter.GOT,
-                        onClick = { activeFilter = LedgerFilter.GOT },
-                        variant = PartnerChipVariant.GOT,
-                        testTag = "filter_chip_got"
-                    )
-
-                    // Member Dropdown Chip
-                    Box {
-                        val memberLabel = if (selectedMemberUid == null) {
-                            "Member: All ⌵"
-                        } else {
-                            val name = members[selectedMemberUid]?.name?.ifBlank { members[selectedMemberUid]?.email } ?: "Partner"
-                            "${name.take(7)} ⌵"
-                        }
-
+                    // Row 1: All | Gave | Got
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         PartnerChip(
-                            label = memberLabel,
-                            selected = selectedMemberUid != null,
-                            onClick = { memberFilterMenuExpanded = true },
+                            label = "All $countAll",
+                            selected = activeFilter == LedgerFilter.ALL,
+                            onClick = { activeFilter = LedgerFilter.ALL },
                             variant = PartnerChipVariant.DEFAULT,
-                            testTag = "filter_chip_member"
+                            modifier = Modifier.weight(1f),
+                            testTag = "filter_chip_all"
                         )
 
-                        DropdownMenu(
-                            expanded = memberFilterMenuExpanded,
-                            onDismissRequest = { memberFilterMenuExpanded = false },
-                            modifier = Modifier.background(colors.surface)
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Member: All ($countAll)", style = typography.body, color = colors.text) },
-                                onClick = {
-                                    selectedMemberUid = null
-                                    memberFilterMenuExpanded = false
-                                }
+                        PartnerChip(
+                            label = "Gave $countGave",
+                            selected = activeFilter == LedgerFilter.GAVE,
+                            onClick = { activeFilter = LedgerFilter.GAVE },
+                            variant = PartnerChipVariant.GAVE,
+                            modifier = Modifier.weight(1f),
+                            testTag = "filter_chip_gave"
+                        )
+
+                        PartnerChip(
+                            label = "Got $countGot",
+                            selected = activeFilter == LedgerFilter.GOT,
+                            onClick = { activeFilter = LedgerFilter.GOT },
+                            variant = PartnerChipVariant.GOT,
+                            modifier = Modifier.weight(1f),
+                            testTag = "filter_chip_got"
+                        )
+                    }
+
+                    // Row 2: Member dropdown | # Tags filter
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Member Dropdown Chip
+                        Box(modifier = Modifier.weight(1f)) {
+                            val memberLabel = if (selectedMemberUid == null) {
+                                "Member: All ▾"
+                            } else {
+                                val name = members[selectedMemberUid]?.name?.ifBlank { members[selectedMemberUid]?.email } ?: "Partner"
+                                "${name.take(10)} ▾"
+                            }
+
+                            PartnerChip(
+                                label = memberLabel,
+                                selected = selectedMemberUid != null,
+                                onClick = { memberFilterMenuExpanded = true },
+                                variant = PartnerChipVariant.DEFAULT,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "filter_chip_member"
                             )
 
-                            members.forEach { (uid, member) ->
-                                val name = member.name.ifBlank { member.email }
-                                val count = expenses.count { txn ->
-                                    txn.paidByUid == uid && matchesExpenseSearch(txn, searchQuery, members)
+                            DropdownMenu(
+                                expanded = memberFilterMenuExpanded,
+                                onDismissRequest = { memberFilterMenuExpanded = false },
+                                modifier = Modifier.background(colors.surface)
+                            ) {
+                                val allMemberBaseCount = expenses.count { txn ->
+                                    TagUtils.matchesTagFilter(txn.tags, selectedFilterTags, tagMatchMode) &&
+                                        matchesExpenseSearch(txn, searchQuery, members)
                                 }
                                 DropdownMenuItem(
-                                    text = { Text("$name ($count)", style = typography.body, color = colors.text) },
+                                    text = { Text("Member: All ($allMemberBaseCount)", style = typography.body, color = colors.text) },
                                     onClick = {
-                                        selectedMemberUid = uid
+                                        selectedMemberUid = null
                                         memberFilterMenuExpanded = false
                                     }
+                                )
+
+                                members.forEach { (uid, member) ->
+                                    val name = member.name.ifBlank { member.email }
+                                    val count = expenses.count { txn ->
+                                        txn.paidByUid == uid &&
+                                            TagUtils.matchesTagFilter(txn.tags, selectedFilterTags, tagMatchMode) &&
+                                            matchesExpenseSearch(txn, searchQuery, members)
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("$name ($count)", style = typography.body, color = colors.text) },
+                                        onClick = {
+                                            selectedMemberUid = uid
+                                            memberFilterMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Tags Filter Chip ("# Tags [2] ▾")
+                        val hasSelectedTags = selectedFilterTags.isNotEmpty()
+                        PartnerChip(
+                            label = "# Tags",
+                            selected = hasSelectedTags,
+                            onClick = { showTagFilterSheet = true },
+                            variant = PartnerChipVariant.DEFAULT,
+                            trailingIcon = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (hasSelectedTags) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(21.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accentButtonFill),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${selectedFilterTags.size}",
+                                                style = typography.smallLabel.copy(fontSize = 11.sp),
+                                                color = colors.accentButtonText
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "▾",
+                                        style = typography.chip,
+                                        color = if (hasSelectedTags) colors.accent else colors.text
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            testTag = "filter_chip_tags"
+                        )
+                    }
+
+                    // Active tag filter summary bar
+                    if (selectedFilterTags.isNotEmpty()) {
+                        val tagCount = selectedFilterTags.size
+                        val tagWord = if (tagCount == 1) "tag" else "tags"
+                        val modeHint = if (tagMatchMode == TagMatchMode.ALL && tagCount > 1) " (all)" else ""
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                                .testTag("tag_filter_summary_bar"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Showing ",
+                                    style = typography.notes,
+                                    color = colors.textSecondary
+                                )
+                                Text(
+                                    text = "${filteredExpenses.size} of ${expenses.size}",
+                                    style = typography.notes.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.text
+                                )
+                                Text(
+                                    text = " · filtered by $tagCount $tagWord$modeHint",
+                                    style = typography.notes,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { selectedFilterTags = emptySet() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("clear_tag_filter_button")
+                            ) {
+                                Text(
+                                    text = "CLEAR",
+                                    style = typography.smallLabel.copy(fontSize = 11.5.sp),
+                                    color = colors.accent
                                 )
                             }
                         }
@@ -479,6 +597,8 @@ fun ExpensesTab(
             // -----------------------------------------------------------------
             if (filteredExpenses.isEmpty()) {
                 item {
+                    val hasSearch = searchQuery.isNotBlank()
+                    val hasTagFilter = selectedFilterTags.isNotEmpty()
                     PartnerCard(
                         modifier = Modifier.testTag("empty_expenses_card")
                     ) {
@@ -497,24 +617,25 @@ fun ExpensesTab(
                                 contentAlignment = Alignment.Center
                             ) {
                                 PartnerIcon(
-                                    type = if (searchQuery.isNotBlank()) PartnerIconType.SEARCH else PartnerIconType.TAB_EXPENSES,
+                                    type = if (hasSearch || hasTagFilter) PartnerIconType.SEARCH else PartnerIconType.TAB_EXPENSES,
                                     tint = colors.accent,
                                     size = 24.dp
                                 )
                             }
 
                             Text(
-                                text = if (searchQuery.isNotBlank()) "No matching entries" else "No transactions found",
+                                text = if (hasSearch || hasTagFilter) "No matching entries" else "No transactions found",
                                 style = typography.cardName,
                                 color = colors.text,
                                 modifier = Modifier.testTag("empty_expenses_title")
                             )
 
                             Text(
-                                text = if (searchQuery.isNotBlank()) {
-                                    "No entries matched \"$searchQuery\" in amount, paid to, or notes."
-                                } else {
-                                    "Tap the + button to record payments or receipts."
+                                text = when {
+                                    hasSearch && hasTagFilter -> "No entries matched \"$searchQuery\" with the selected tags."
+                                    hasTagFilter -> "No entries matched the selected tag filter."
+                                    hasSearch -> "No entries matched \"$searchQuery\" in amount, paid to, notes, or tags."
+                                    else -> "Tap the + button to record payments or receipts."
                                 },
                                 style = typography.body,
                                 color = colors.textMuted,
@@ -522,11 +643,18 @@ fun ExpensesTab(
                                 modifier = Modifier.testTag("empty_expenses_subtitle")
                             )
 
-                            if (searchQuery.isNotBlank()) {
+                            if (hasSearch || hasTagFilter) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 PartnerOutlinedButton(
-                                    text = "Clear search",
-                                    onClick = { searchQuery = "" },
+                                    text = when {
+                                        hasSearch && hasTagFilter -> "Clear filters"
+                                        hasTagFilter -> "Clear tag filters"
+                                        else -> "Clear search"
+                                    },
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedFilterTags = emptySet()
+                                    },
                                     height = 42.dp,
                                     testTag = "clear_search_button_empty_state"
                                 )
@@ -677,6 +805,19 @@ fun ExpensesTab(
                                             }
                                         }
                                     }
+
+                                    // Tags row: "# CEMENT" "# LABOUR" pills below PAID BY / MODE
+                                    if (expense.tags.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            expense.tags.forEach { tag ->
+                                                EntryTagBadge(tag = tag)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -698,13 +839,74 @@ fun ExpensesTab(
             targetExpenseId = onGenerateExpenseId(),
             initialType = "GAVE",
             members = members,
+            projectTags = projectTags,
+            allExpenses = expenses,
             currentUserId = currentUserId,
             currentUserName = currentUserName,
+            onCreateTag = onCreateTag,
+            onRenameTag = onRenameTag,
+            onDeleteTag = onDeleteTag,
             onDismiss = { showAddSheet = false },
-            onSave = { supplier, phone, amount, date, paidBy, note, type, mode, attachments, expenseId ->
+            onSave = { supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments, expenseId ->
                 showAddSheet = false
-                onCreateExpense(supplier, phone, amount, date, paidBy, note, type, mode, attachments, expenseId)
+                onCreateExpense(supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments, expenseId)
             }
+        )
+    }
+
+    // Filter by tags bottom sheet
+    if (showTagFilterSheet) {
+        TagFilterBottomSheet(
+            projectTags = projectTags,
+            allExpenses = expenses,
+            initialSelectedTags = selectedFilterTags,
+            initialMatchMode = tagMatchMode,
+            computePreviewCount = { draftTags, draftMode ->
+                expenses.count { txn ->
+                    val matchesType = when (activeFilter) {
+                        LedgerFilter.ALL -> true
+                        LedgerFilter.GAVE -> !txn.isIncome
+                        LedgerFilter.GOT -> txn.isIncome
+                    }
+                    val matchesMember = selectedMemberUid == null || txn.paidByUid == selectedMemberUid
+                    val matchesTags = TagUtils.matchesTagFilter(txn.tags, draftTags, draftMode)
+                    val matchesSearch = matchesExpenseSearch(txn, searchQuery, members)
+                    matchesType && matchesMember && matchesTags && matchesSearch
+                }
+            },
+            onOpenManageTags = {
+                showTagFilterSheet = false
+                showManageTagsSheet = true
+            },
+            onDismiss = { showTagFilterSheet = false },
+            onApplyFilter = { tags, mode ->
+                selectedFilterTags = tags
+                tagMatchMode = mode
+                showTagFilterSheet = false
+            }
+        )
+    }
+
+    // Manage tags bottom sheet opened from filter sheet
+    if (showManageTagsSheet) {
+        ManageTagsBottomSheet(
+            projectTags = projectTags,
+            allExpenses = expenses,
+            onCreateTag = onCreateTag,
+            onRenameTag = { oldTag, newTag, onResult ->
+                onRenameTag(oldTag, newTag) { result ->
+                    result.onSuccess { (normalizedNew, _) ->
+                        if (selectedFilterTags.any { it.equals(oldTag, ignoreCase = true) }) {
+                            selectedFilterTags = selectedFilterTags.map {
+                                if (it.equals(oldTag, ignoreCase = true)) normalizedNew else it
+                            }.toSet()
+                        }
+                    }
+                    onResult(result)
+                }
+            },
+            onDeleteTag = onDeleteTag,
+            onDismiss = { showManageTagsSheet = false }
         )
     }
 }

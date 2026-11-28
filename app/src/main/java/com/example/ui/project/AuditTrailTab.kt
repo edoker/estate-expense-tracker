@@ -137,10 +137,13 @@ fun AuditTrailTab(
                 items(auditsOnDate.size, key = { auditsOnDate[it].id }) { idx ->
                     val audit = auditsOnDate[idx]
                     val action = audit.action.lowercase()
+                    val isTagAudit = audit.entityType.equals("tag", ignoreCase = true)
 
-                    val (iconType, actionTint, actionBg, actionLabel) = when (action) {
-                        "created" -> Quadruple(PartnerIconType.AUDIT_CREATED, colors.accent, colors.accentSoft, "CREATED")
-                        "deleted" -> Quadruple(PartnerIconType.AUDIT_DELETED, colors.dangerRed, colors.redSoft, "DELETED")
+                    val (iconType, actionTint, actionBg, actionLabel) = when {
+                        isTagAudit && action == "deleted" -> Quadruple(PartnerIconType.AUDIT_DELETED, colors.dangerRed, colors.redSoft, "TAG DELETED")
+                        isTagAudit -> Quadruple(PartnerIconType.AUDIT_EDITED, colors.accent, colors.accentSoft, "TAG RENAMED")
+                        action == "created" -> Quadruple(PartnerIconType.AUDIT_CREATED, colors.accent, colors.accentSoft, "CREATED")
+                        action == "deleted" -> Quadruple(PartnerIconType.AUDIT_DELETED, colors.dangerRed, colors.redSoft, "DELETED")
                         else -> Quadruple(PartnerIconType.AUDIT_EDITED, colors.accent, colors.accentSoft, "EDITED")
                     }
 

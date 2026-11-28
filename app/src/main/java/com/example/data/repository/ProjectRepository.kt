@@ -8,12 +8,14 @@ import com.example.data.model.Project
 import com.example.data.model.ProjectMember
 import com.example.data.model.User
 import com.example.data.util.OperationType
+import com.example.data.util.TagUtils
 import com.example.data.util.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
@@ -64,6 +66,10 @@ class ProjectRepository(
                             val memRole = memberData["role"] as? String ?: "member"
                             uid to ProjectMember(name = memName, email = memEmail, role = memRole)
                         }.toMap()
+                        val tags = (doc.get("tags") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            ?.let { TagUtils.normalizeTagList(it, TagUtils.MAX_PROJECT_TAGS) }
+                            ?: emptyList()
                         val createdAt = doc.getTimestamp("createdAt")
 
                         Project(
@@ -72,6 +78,7 @@ class ProjectRepository(
                             adminUid = adminUid,
                             memberUids = memberUids,
                             members = membersMap,
+                            tags = tags,
                             createdAt = createdAt
                         )
                     } catch (e: Exception) {
@@ -111,6 +118,10 @@ class ProjectRepository(
                         val memRole = memberData["role"] as? String ?: "member"
                         uid to ProjectMember(name = memName, email = memEmail, role = memRole)
                     }.toMap()
+                    val tags = (doc.get("tags") as? List<*>)
+                        ?.filterIsInstance<String>()
+                        ?.let { TagUtils.normalizeTagList(it, TagUtils.MAX_PROJECT_TAGS) }
+                        ?: emptyList()
                     val createdAt = doc.getTimestamp("createdAt")
 
                     Project(
@@ -119,6 +130,7 @@ class ProjectRepository(
                         adminUid = adminUid,
                         memberUids = memberUids,
                         members = membersMap,
+                        tags = tags,
                         createdAt = createdAt
                     )
                 } catch (e: Exception) {
@@ -157,6 +169,7 @@ class ProjectRepository(
                     "role" to "admin"
                 )
             ),
+            "tags" to emptyList<String>(),
             "createdAt" to FieldValue.serverTimestamp()
         )
 
@@ -392,8 +405,247 @@ class ProjectRepository(
                 }
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "projects")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Creates a new shared project tag (available to all members of this project).
+     */
+    suspend fun createTag(projectId: String, rawTagName: String): Result<String> {
+        return try {
+            requireUserId()
+            val normalized = TagUtils.normalizeTagName(rawTagName)
+            if (normalized.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Tag name cannot be empty"))
+            }
+
+            val projectRef = db.collection("projects").document(projectId)
+            val snapshot = projectRef.get().await()
+            val existingTags = (snapshot.get("tags") as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.let { TagUtils.normalizeTagList(it, TagUtils.MAX_PROJECT_TAGS) }
+                ?: emptyList()
+
+            if (existingTags.any { it.equals(normalized, ignoreCase = true) }) {
+                return Result.success(normalized)
+            }
+            if (existingTags.size >= TagUtils.MAX_PROJECT_TAGS) {
+                return Result.failure(IllegalStateException("Maximum of ${TagUtils.MAX_PROJECT_TAGS} tags reached for this project"))
+            }
+
+            val updatedTags = existingTags + normalized
+            projectRef.update("tags", updatedTags).await()
+            Result.success(normalized)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "projects/$projectId")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Renames a project tag in the shared tag list AND propagates the rename
+     * to every non-deleted expense that carries the old tag, plus logs an audit record.
+     */
+    suspend fun renameTag(
+        projectId: String,
+        oldTag: String,
+        rawNewTag: String,
+        actorName: String
+    ): Result<Pair<String, Int>> {
+        return try {
+            val uid = requireUserId()
+            val normalizedOld = TagUtils.normalizeTagName(oldTag)
+            val normalizedNew = TagUtils.normalizeTagName(rawNewTag)
+
+            if (normalizedOld.isEmpty() || normalizedNew.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Tag name cannot be empty"))
+            }
+            if (normalizedOld == normalizedNew) {
+                return Result.failure(IllegalArgumentException("New tag name must be different"))
+            }
+
+            val projectRef = db.collection("projects").document(projectId)
+            val projectSnap = projectRef.get().await()
+            val existingTags = (projectSnap.get("tags") as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.let { TagUtils.normalizeTagList(it, TagUtils.MAX_PROJECT_TAGS) }
+                ?: emptyList()
+
+            if (existingTags.any { it.equals(normalizedNew, ignoreCase = true) }) {
+                return Result.failure(IllegalArgumentException("Tag #$normalizedNew already exists"))
+            }
+
+            val updatedProjectTags = existingTags.map { tag ->
+                if (tag.equals(normalizedOld, ignoreCase = true)) normalizedNew else tag
+            }.distinct()
+
+            // Find all non-deleted expenses carrying the old tag
+            val matchingExpensesSnap = projectRef.collection("expenses")
+                .whereArrayContains("tags", normalizedOld)
+                .get()
+                .await()
+
+            val expensesToUpdate = matchingExpensesSnap.documents.filter { doc ->
+                doc.getBoolean("isDeleted") != true
+            }
+
+            val affectedCount = expensesToUpdate.size
+            val cleanActorName = actorName.trim().ifBlank { "Partner" }
+            val entryWord = if (affectedCount == 1) "entry" else "entries"
+            val summary = if (affectedCount > 0) {
+                "$cleanActorName renamed tag #$normalizedOld to #$normalizedNew across $affectedCount $entryWord"
+            } else {
+                "$cleanActorName renamed tag #$normalizedOld to #$normalizedNew"
+            }
+
+            val auditRef = projectRef.collection("audit").document()
+            val auditData = hashMapOf<String, Any>(
+                "action" to "updated",
+                "entityType" to "tag",
+                "entityId" to normalizedNew,
+                "actorUid" to uid,
+                "actorName" to cleanActorName,
+                "timestamp" to FieldValue.serverTimestamp(),
+                "summary" to summary,
+                "changes" to mapOf(
+                    "tag" to mapOf("from" to normalizedOld, "to" to normalizedNew)
+                ),
+                "snapshot" to mapOf(
+                    "oldName" to normalizedOld,
+                    "newName" to normalizedNew,
+                    "affectedEntries" to affectedCount
+                )
+            )
+
+            // Commit in chunks of <= 450 operations to stay well under Firestore's 500-op batch limit
+            val firstBatch = db.batch()
+            firstBatch.update(projectRef, "tags", updatedProjectTags)
+            firstBatch.set(auditRef, auditData)
+
+            val firstChunkCount = minOf(expensesToUpdate.size, 448)
+            for (i in 0 until firstChunkCount) {
+                val doc = expensesToUpdate[i]
+                val currentTags = (doc.get("tags") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                val newTags = currentTags.map { tag ->
+                    if (TagUtils.normalizeTagName(tag) == normalizedOld) normalizedNew else TagUtils.normalizeTagName(tag)
+                }.filter { it.isNotEmpty() }.distinct().take(TagUtils.MAX_EXPENSE_TAGS)
+
+                firstBatch.update(
+                    doc.reference,
+                    mapOf(
+                        "tags" to newTags,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "updatedByUid" to uid
+                    )
+                )
+            }
+            firstBatch.commit().await()
+
+            // Any remaining expenses in subsequent batches
+            var offset = firstChunkCount
+            while (offset < expensesToUpdate.size) {
+                val batch = db.batch()
+                val end = minOf(offset + 450, expensesToUpdate.size)
+                for (i in offset until end) {
+                    val doc = expensesToUpdate[i]
+                    val currentTags = (doc.get("tags") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                    val newTags = currentTags.map { tag ->
+                        if (TagUtils.normalizeTagName(tag) == normalizedOld) normalizedNew else TagUtils.normalizeTagName(tag)
+                    }.filter { it.isNotEmpty() }.distinct().take(TagUtils.MAX_EXPENSE_TAGS)
+
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "tags" to newTags,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                            "updatedByUid" to uid
+                        )
+                    )
+                }
+                batch.commit().await()
+                offset = end
+            }
+
+            Result.success(normalizedNew to affectedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "projects/$projectId")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes a tag from the project's reusable tags list ONLY.
+     * Existing entries that already carry this tag remain untouched.
+     * Logs a read-only audit record in the project Audit Trail.
+     */
+    suspend fun deleteTag(
+        projectId: String,
+        tagName: String,
+        actorName: String,
+        usageCount: Int
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val normalized = TagUtils.normalizeTagName(tagName)
+            if (normalized.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Tag name cannot be empty"))
+            }
+
+            val projectRef = db.collection("projects").document(projectId)
+            val projectSnap = projectRef.get().await()
+            val existingTags = (projectSnap.get("tags") as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.let { TagUtils.normalizeTagList(it, TagUtils.MAX_PROJECT_TAGS) }
+                ?: emptyList()
+
+            val updatedProjectTags = existingTags.filterNot { it.equals(normalized, ignoreCase = true) }
+
+            val cleanActorName = actorName.trim().ifBlank { "Partner" }
+            val entryWord = if (usageCount == 1) "entry" else "entries"
+            val summary = if (usageCount > 0) {
+                "$cleanActorName deleted tag #$normalized from project tags (kept on $usageCount existing $entryWord)"
+            } else {
+                "$cleanActorName deleted tag #$normalized from project tags"
+            }
+
+            val auditRef = projectRef.collection("audit").document()
+            val auditData = hashMapOf<String, Any>(
+                "action" to "deleted",
+                "entityType" to "tag",
+                "entityId" to normalized,
+                "actorUid" to uid,
+                "actorName" to cleanActorName,
+                "timestamp" to FieldValue.serverTimestamp(),
+                "summary" to summary,
+                "changes" to mapOf(
+                    "tag" to mapOf("from" to normalized, "to" to null)
+                ),
+                "snapshot" to mapOf(
+                    "tagName" to normalized,
+                    "keptOnExistingEntries" to true,
+                    "affectedEntries" to usageCount
+                )
+            )
+
+            val batch = db.batch()
+            batch.update(projectRef, "tags", updatedProjectTags)
+            batch.set(auditRef, auditData)
+            batch.commit().await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "projects/$projectId")
             Result.failure(e)
         }
     }

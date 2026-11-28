@@ -74,6 +74,7 @@ fun ProjectDetailScreen(
         note: String?,
         type: String,
         paymentMode: String,
+        tags: List<String>,
         attachments: List<ExpenseAttachment>,
         expenseId: String
     ) -> Unit,
@@ -87,8 +88,12 @@ fun ProjectDetailScreen(
         note: String?,
         type: String,
         paymentMode: String,
+        tags: List<String>,
         attachments: List<ExpenseAttachment>
     ) -> Unit,
+    onCreateTag: (rawTagName: String, onResult: (Result<String>) -> Unit) -> Unit,
+    onRenameTag: (oldTag: String, newTag: String, onResult: (Result<Pair<String, Int>>) -> Unit) -> Unit,
+    onDeleteTag: (tagName: String, usageCount: Int, onResult: (Result<Unit>) -> Unit) -> Unit,
     onDeleteExpense: (expense: Expense) -> Unit,
     onRemoveAttachment: (expense: Expense, attachment: ExpenseAttachment) -> Unit,
     onInvitePartner: (String) -> Unit,
@@ -106,6 +111,7 @@ fun ProjectDetailScreen(
 
     var showInviteDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showManageTagsSheet by remember { mutableStateOf(false) }
     var showDeleteProjectSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
@@ -242,6 +248,22 @@ fun ProjectDetailScreen(
                             modifier = Modifier.background(colors.surface)
                         ) {
                             DropdownMenuItem(
+                                text = { Text("Manage Tags", style = typography.body, color = colors.text) },
+                                leadingIcon = {
+                                    PartnerIcon(
+                                        type = PartnerIconType.AUDIT_EDITED,
+                                        tint = colors.accent,
+                                        size = 18.dp
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showManageTagsSheet = true
+                                },
+                                modifier = Modifier.testTag("menu_manage_tags")
+                            )
+
+                            DropdownMenuItem(
                                 text = { Text("Export Report", style = typography.body, color = colors.text) },
                                 leadingIcon = {
                                     PartnerIcon(
@@ -304,12 +326,16 @@ fun ProjectDetailScreen(
                 0 -> ExpensesTab(
                     projectId = project.id,
                     expenses = expenses,
+                    projectTags = project.tags,
                     members = resolvedMembers,
                     currentUserId = currentUserId,
                     currentUserName = currentUserName,
                     onGenerateExpenseId = onGenerateExpenseId,
                     onCreateExpense = onCreateExpense,
                     onUpdateExpense = onUpdateExpense,
+                    onCreateTag = onCreateTag,
+                    onRenameTag = onRenameTag,
+                    onDeleteTag = onDeleteTag,
                     onDeleteExpense = onDeleteExpense,
                     onRemoveAttachment = onRemoveAttachment,
                     onExpenseClick = { selectedExpenseForDetailId = it.id }
@@ -339,14 +365,30 @@ fun ProjectDetailScreen(
             targetExpenseId = expenseToEdit!!.id,
             initialType = expenseToEdit!!.type,
             members = resolvedMembers,
+            projectTags = project.tags,
+            allExpenses = expenses,
             currentUserId = currentUserId,
             currentUserName = currentUserName,
+            onCreateTag = onCreateTag,
+            onRenameTag = onRenameTag,
+            onDeleteTag = onDeleteTag,
             onDismiss = { expenseToEdit = null },
-            onSave = { supplier, phone, amount, date, paidBy, note, type, mode, attachments, _ ->
+            onSave = { supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments, _ ->
                 val old = expenseToEdit!!
                 expenseToEdit = null
-                onUpdateExpense(old, supplier, phone, amount, date, paidBy, note, type, mode, attachments)
+                onUpdateExpense(old, supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments)
             }
+        )
+    }
+
+    if (showManageTagsSheet) {
+        ManageTagsBottomSheet(
+            projectTags = project.tags,
+            allExpenses = expenses,
+            onCreateTag = onCreateTag,
+            onRenameTag = onRenameTag,
+            onDeleteTag = onDeleteTag,
+            onDismiss = { showManageTagsSheet = false }
         )
     }
 

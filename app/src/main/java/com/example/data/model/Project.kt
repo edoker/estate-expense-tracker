@@ -19,6 +19,7 @@ data class Project(
     val adminUid: String = "",
     val memberUids: List<String> = emptyList(),
     val members: Map<String, ProjectMember> = emptyMap(),
+    val tags: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun isAdmin(uid: String): Boolean = adminUid == uid || members[uid]?.role == "admin"

@@ -173,6 +173,10 @@ async function handleExpenseChange(event: any) {
       summary = `${actorName} added ${formatIndianCurrency(amount)} to ${supplier} (${paymentMode}, paid by ${payerName})${attSuffix}`;
     }
 
+    const tagsList = Array.isArray(afterData?.tags)
+      ? afterData.tags.filter((t: any) => typeof t === "string")
+      : [];
+
     snapshotData = {
       id: expenseId,
       supplierName: supplier,
@@ -186,6 +190,7 @@ async function handleExpenseChange(event: any) {
       type: type,
       paymentMode: paymentMode,
       note: afterData?.note || "",
+      tags: tagsList,
       attachments: attachmentsList.map((a: any) => a?.name || "file"),
       isDeleted: false,
     };
@@ -208,6 +213,10 @@ async function handleExpenseChange(event: any) {
       ? data.attachments
       : [];
 
+    const deletedTagsList = Array.isArray(data?.tags)
+      ? data.tags.filter((t: any) => typeof t === "string")
+      : [];
+
     snapshotData = {
       id: expenseId,
       supplierName: supplier,
@@ -220,6 +229,7 @@ async function handleExpenseChange(event: any) {
       type: type,
       paymentMode: paymentMode,
       note: data?.note || "",
+      tags: deletedTagsList,
       attachments: attachmentsList.map((a: any) => a?.name || "file"),
       isDeleted: true,
       deletedByUid: actorUid,
@@ -299,6 +309,17 @@ async function handleExpenseChange(event: any) {
       }
     }
 
+    const oldTags = Array.isArray(beforeData?.tags)
+      ? beforeData.tags.filter((t: any) => typeof t === "string")
+      : [];
+    const newTags = Array.isArray(afterData?.tags)
+      ? afterData.tags.filter((t: any) => typeof t === "string")
+      : [];
+    if (oldTags.join(",") !== newTags.join(",")) {
+      changes["tags"] = { from: oldTags, to: newTags };
+      summaryParts.push("tags");
+    }
+
     if (summaryParts.length > 0) {
       summary = `${actorName} changed ${summaryParts.join(", ")}`;
     } else {
@@ -320,7 +341,10 @@ async function handleExpenseChange(event: any) {
       paidByName: newPayerName,
       enteredByUid: afterData?.enteredByUid || "",
       enteredByName: entererName,
+      type: newType,
+      paymentMode: newMode,
       note: newNote,
+      tags: newTags,
       attachments: newAtt.map((a: any) => a?.name || "file"),
       isDeleted: false,
     };

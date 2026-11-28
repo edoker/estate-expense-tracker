@@ -55,6 +55,10 @@
           "type": "object",
           "description": "Map of uid to {name, email, role: 'admin'|'member'}."
         },
+        "tags": {
+          "type": "array",
+          "description": "Shared list of reusable project tag names (lowercase, max 100)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -135,6 +139,10 @@
           "type": "string",
           "description": "Optional notes or details."
         },
+        "tags": {
+          "type": "array",
+          "description": "Optional list of tag names attached to this entry (max 20)."
+        },
         "attachments": {
           "type": "array",
           "description": "List of attachment URLs."
@@ -171,7 +179,7 @@
     },
     "Audit": {
       "title": "Audit",
-      "description": "Read-only record of changes to expenses in a project.",
+      "description": "Read-only record of changes to expenses and project tags.",
       "type": "object",
       "properties": {
         "action": {
@@ -181,7 +189,7 @@
         },
         "entityType": {
           "type": "string",
-          "description": "Type of entity changed (e.g. 'expense')."
+          "description": "Type of entity changed ('expense' or 'tag')."
         },
         "entityId": {
           "type": "string",

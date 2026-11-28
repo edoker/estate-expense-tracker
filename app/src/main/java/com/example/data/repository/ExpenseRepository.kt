@@ -7,6 +7,7 @@ import com.example.data.model.ExpenseAttachment
 import com.example.data.model.ProjectMember
 import com.example.data.util.AttachmentManager
 import com.example.data.util.OperationType
+import com.example.data.util.TagUtils
 import com.example.data.util.formatDate
 import com.example.data.util.formatIndianCurrency
 import com.example.data.util.handleFirestoreError
@@ -76,6 +77,10 @@ class ExpenseRepository(
 
                         val type = doc.getString("type") ?: "GAVE"
                         val paymentMode = doc.getString("paymentMode") ?: "UPI"
+                        val tags = (doc.get("tags") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            ?.let { TagUtils.normalizeTagList(it) }
+                            ?: emptyList()
 
                         Expense(
                             id = doc.id,
@@ -88,6 +93,7 @@ class ExpenseRepository(
                             note = note,
                             type = type,
                             paymentMode = paymentMode,
+                            tags = tags,
                             attachments = attachments,
                             isDeleted = isDeleted,
                             deletedByUid = deletedByUid,
@@ -128,6 +134,7 @@ class ExpenseRepository(
         note: String?,
         type: String = "GAVE",
         paymentMode: String = "UPI",
+        tags: List<String> = emptyList(),
         attachments: List<ExpenseAttachment> = emptyList(),
         expenseId: String? = null,
         currentUserId: String,
@@ -146,6 +153,7 @@ class ExpenseRepository(
             return Result.failure(IllegalArgumentException("Please select who handled this transaction"))
         }
 
+        val normalizedTags = TagUtils.normalizeTagList(tags)
         val projectRef = db.collection("projects").document(projectId)
         val newDoc = if (!expenseId.isNullOrBlank()) {
             projectRef.collection("expenses").document(expenseId)
@@ -163,6 +171,7 @@ class ExpenseRepository(
             "note" to note?.trim()?.ifBlank { null },
             "type" to type,
             "paymentMode" to paymentMode,
+            "tags" to normalizedTags,
             "attachments" to attachments.map { it.toMap() },
             "isDeleted" to false,
             "deletedByUid" to null,
@@ -192,6 +201,7 @@ class ExpenseRepository(
         note: String?,
         type: String = oldExpense.type,
         paymentMode: String = oldExpense.paymentMode,
+        tags: List<String> = oldExpense.tags,
         attachments: List<ExpenseAttachment> = oldExpense.attachments,
         currentUserId: String,
         currentUserName: String = "",
@@ -209,6 +219,7 @@ class ExpenseRepository(
             return Result.failure(IllegalArgumentException("Please select who handled this transaction"))
         }
 
+        val normalizedTags = TagUtils.normalizeTagList(tags)
         val projectRef = db.collection("projects").document(projectId)
         val docRef = projectRef.collection("expenses").document(oldExpense.id)
 
@@ -221,6 +232,7 @@ class ExpenseRepository(
             "note" to note?.trim()?.ifBlank { null },
             "type" to type,
             "paymentMode" to paymentMode,
+            "tags" to normalizedTags,
             "attachments" to attachments.map { it.toMap() },
             "updatedAt" to FieldValue.serverTimestamp(),
             "updatedByUid" to currentUserId

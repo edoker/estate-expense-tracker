@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,7 +68,7 @@ import com.example.ui.theme.PartnerTheme
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ExpenseDetailDialog(
     expense: Expense,
@@ -292,6 +294,29 @@ fun ExpenseDetailDialog(
                                     style = typography.bodyBold,
                                     color = colors.text
                                 )
+                            }
+                        }
+
+                        if (expense.tags.isNotEmpty()) {
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.testTag("detail_tags_section")
+                            ) {
+                                Text(
+                                    text = "TAGS",
+                                    style = typography.smallLabel,
+                                    color = colors.textMuted
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    expense.tags.forEach { tag ->
+                                        EntryTagBadge(tag = tag)
+                                    }
+                                }
                             }
                         }
                     }

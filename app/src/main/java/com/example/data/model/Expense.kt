@@ -17,6 +17,7 @@ data class Expense(
     val note: String? = null,
     val type: String = "GAVE", // "GAVE" = You gave / expense; "GOT" = You got / received / income
     val paymentMode: String = "UPI", // "UPI", "Cash", "Cheque", "Netbanking"
+    val tags: List<String> = emptyList(),
     val attachments: List<ExpenseAttachment> = emptyList(),
     val isDeleted: Boolean = false,
     val deletedByUid: String? = null,

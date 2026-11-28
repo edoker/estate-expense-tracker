@@ -49,20 +49,21 @@ fun AuditDetailBottomSheet(
     val dimens = PartnerTheme.dimens
 
     val action = audit.action.lowercase()
-    val (actionTag, actionColor, actionBg) = when (action) {
-        "created" -> Triple("+ CREATED", colors.accent, colors.accentSoft)
-        "deleted" -> Triple("DELETED", colors.dangerRed, colors.redSoft)
+    val isTagAudit = audit.entityType.equals("tag", ignoreCase = true)
+    val (actionTag, actionColor, actionBg) = when {
+        isTagAudit && action == "deleted" -> Triple("TAG DELETED", colors.dangerRed, colors.redSoft)
+        isTagAudit -> Triple("TAG RENAMED", colors.accent, colors.accentSoft)
+        action == "created" -> Triple("+ CREATED", colors.accent, colors.accentSoft)
+        action == "deleted" -> Triple("DELETED", colors.dangerRed, colors.redSoft)
         else -> Triple("EDITED", colors.accent, colors.accentSoft)
     }
 
     val snapshot = audit.snapshot
 
-    // Extract ONLY the 10 requested fields from snapshot or fallback
     val dateValue = remember(snapshot, audit) {
         val rawDate = snapshot["date"]
         when (rawDate) {
             is Timestamp -> rawDate.formatDate()
-            is com.google.firebase.Timestamp -> rawDate.formatDate()
             is Long -> SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(rawDate)
             is String -> rawDate
             else -> audit.timestamp?.formatDate() ?: "-"
@@ -78,6 +79,20 @@ fun AuditDetailBottomSheet(
     val rawType = snapshot["type"]?.toString()?.uppercase() ?: "GAVE"
     val isGave = rawType == "GAVE"
     val typeColor = if (isGave) colors.gaveRed else colors.gotGreen
+
+    val tagsValue = remember(snapshot) {
+        val raw = snapshot["tags"]
+        if (raw is List<*>) {
+            val formatted = raw.filterIsInstance<String>()
+                .map { it.trim().trimStart('#') }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ") { "#$it" }
+            formatted.ifBlank { "None" }
+        } else {
+            "None"
+        }
+    }
 
     val attachmentsValue = remember(snapshot) {
         val raw = snapshot["attachments"]
@@ -126,7 +141,7 @@ fun AuditDetailBottomSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header Row: Tag at top (+ CREATED / EDITED / DELETED) and READ-ONLY RECORD
+            // Header Row: Tag at top (+ CREATED / EDITED / DELETED / TAG RENAMED / TAG DELETED) and READ-ONLY RECORD
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -168,43 +183,89 @@ fun AuditDetailBottomSheet(
                 color = colors.textMuted
             )
 
-            // Card with ONLY the requested clean label/value rows:
-            // date, supplierName, note, amount, attachments, paymentMode, paidByName, type, enteredByName, id
-            PartnerCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AuditItemRow("DATE", dateValue)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+            if (isTagAudit) {
+                val oldName = snapshot["oldName"]?.toString()
+                val newName = snapshot["newName"]?.toString()
+                val tagName = snapshot["tagName"]?.toString() ?: audit.entityId
+                val affectedEntries = (snapshot["affectedEntries"] as? Number)?.toInt()
+                    ?: snapshot["affectedEntries"]?.toString()?.toIntOrNull()
+                    ?: 0
+                val keptOnEntries = snapshot["keptOnExistingEntries"] as? Boolean ?: true
 
-                    AuditItemRow("SUPPLIER", supplierName)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                PartnerCard(modifier = Modifier.testTag("tag_audit_detail_card")) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AuditItemRow("ENTITY", "PROJECT TAG")
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
 
-                    AuditItemRow("NOTE", note)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                        if (action == "deleted") {
+                            AuditItemRow("DELETED TAG", "#$tagName", valueColor = colors.dangerRed)
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
 
-                    AuditItemRow("AMOUNT", amountFormatted, valueColor = typeColor)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                            AuditItemRow(
+                                "EXISTING ENTRIES",
+                                if (keptOnEntries) "Kept unchanged ($affectedEntries)" else "Removed ($affectedEntries)"
+                            )
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                        } else {
+                            AuditItemRow("PREVIOUS NAME", if (!oldName.isNullOrBlank()) "#$oldName" else "-")
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
 
-                    AuditItemRow("ATTACHMENTS", attachmentsValue)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                            AuditItemRow("NEW NAME", if (!newName.isNullOrBlank()) "#$newName" else "#$tagName", valueColor = colors.accent)
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
 
-                    AuditItemRow("PAYMENT MODE", paymentMode)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                            val entryWord = if (affectedEntries == 1) "entry" else "entries"
+                            AuditItemRow("ENTRIES UPDATED", "$affectedEntries $entryWord")
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                        }
 
-                    AuditItemRow("PAID BY", paidByName)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                        AuditItemRow("PERFORMED BY", audit.actorName.ifBlank { "Partner" })
+                    }
+                }
+            } else {
+                PartnerCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AuditItemRow("DATE", dateValue)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
 
-                    AuditItemRow("TYPE", rawType, valueColor = typeColor)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                        AuditItemRow("SUPPLIER", supplierName)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
 
-                    AuditItemRow("ENTERED BY", enteredByName)
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                        AuditItemRow("NOTE", note)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
 
-                    AuditItemRow("ID", idValue)
+                        AuditItemRow("TAGS", tagsValue, valueColor = if (tagsValue == "None") colors.textMuted else colors.accent)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                        AuditItemRow("AMOUNT", amountFormatted, valueColor = typeColor)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                        AuditItemRow("ATTACHMENTS", attachmentsValue)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                        AuditItemRow("PAYMENT MODE", paymentMode)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                        AuditItemRow("PAID BY", paidByName)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                        AuditItemRow("TYPE", rawType, valueColor = typeColor)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                        AuditItemRow("ENTERED BY", enteredByName)
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+
+                        AuditItemRow("ID", idValue)
+                    }
                 }
             }
 

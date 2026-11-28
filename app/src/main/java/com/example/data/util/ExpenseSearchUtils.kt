@@ -51,6 +51,12 @@ fun matchesExpenseSearch(
         return true
     }
 
+    // 7. Tags (supports both "cement" and "#cement")
+    val tagQuery = q.trimStart('#').trim()
+    if (tagQuery.isNotEmpty() && expense.tags.any { it.contains(tagQuery, ignoreCase = true) }) {
+        return true
+    }
+
     return false
 }
 

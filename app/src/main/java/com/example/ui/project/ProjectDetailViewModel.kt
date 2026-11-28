@@ -126,6 +126,7 @@ class ProjectDetailViewModel(
         note: String?,
         type: String = "GAVE",
         paymentMode: String = "UPI",
+        tags: List<String> = emptyList(),
         attachments: List<ExpenseAttachment> = emptyList(),
         expenseId: String? = null,
         onSuccess: () -> Unit
@@ -152,6 +153,7 @@ class ProjectDetailViewModel(
                 note = note,
                 type = type,
                 paymentMode = paymentMode,
+                tags = tags,
                 attachments = attachments,
                 expenseId = expenseId,
                 currentUserId = currentUser.uid,
@@ -178,6 +180,7 @@ class ProjectDetailViewModel(
         note: String?,
         type: String = oldExpense.type,
         paymentMode: String = oldExpense.paymentMode,
+        tags: List<String> = oldExpense.tags,
         attachments: List<ExpenseAttachment> = oldExpense.attachments,
         onSuccess: () -> Unit
     ) {
@@ -204,6 +207,7 @@ class ProjectDetailViewModel(
                 note = note,
                 type = type,
                 paymentMode = paymentMode,
+                tags = tags,
                 attachments = attachments,
                 currentUserId = currentUser.uid,
                 currentUserName = actorName,
@@ -295,6 +299,72 @@ class ProjectDetailViewModel(
             }.onFailure { error ->
                 _operationMessage.value = error.localizedMessage ?: "Failed to remove member"
             }
+        }
+    }
+
+    fun createTag(
+        rawTagName: String,
+        onResult: (Result<String>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = projectRepository.createTag(projectId, rawTagName)
+            result.onFailure { error ->
+                _operationMessage.value = error.localizedMessage ?: "Failed to create tag"
+            }
+            onResult(result)
+        }
+    }
+
+    fun renameTag(
+        oldTag: String,
+        rawNewTag: String,
+        onResult: (Result<Pair<String, Int>>) -> Unit = {}
+    ) {
+        val actorName = currentUser.displayName.ifBlank { "Partner" }
+        _isProcessing.value = true
+        viewModelScope.launch {
+            val result = projectRepository.renameTag(
+                projectId = projectId,
+                oldTag = oldTag,
+                rawNewTag = rawNewTag,
+                actorName = actorName
+            )
+            _isProcessing.value = false
+            result.onSuccess { (newName, affectedCount) ->
+                _operationMessage.value = if (affectedCount > 0) {
+                    val word = if (affectedCount == 1) "entry" else "entries"
+                    "Renamed #$oldTag to #$newName ($affectedCount $word updated)"
+                } else {
+                    "Renamed #$oldTag to #$newName"
+                }
+            }.onFailure { error ->
+                _operationMessage.value = error.localizedMessage ?: "Failed to rename tag"
+            }
+            onResult(result)
+        }
+    }
+
+    fun deleteTag(
+        tagName: String,
+        usageCount: Int,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val actorName = currentUser.displayName.ifBlank { "Partner" }
+        _isProcessing.value = true
+        viewModelScope.launch {
+            val result = projectRepository.deleteTag(
+                projectId = projectId,
+                tagName = tagName,
+                actorName = actorName,
+                usageCount = usageCount
+            )
+            _isProcessing.value = false
+            result.onSuccess {
+                _operationMessage.value = "Removed #$tagName from project tags"
+            }.onFailure { error ->
+                _operationMessage.value = error.localizedMessage ?: "Failed to delete tag"
+            }
+            onResult(result)
         }
     }
 

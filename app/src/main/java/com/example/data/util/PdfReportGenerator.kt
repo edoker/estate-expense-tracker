@@ -40,19 +40,73 @@ object PdfReportGenerator {
         val totalGot = transactions.filter { it.isIncome }.sumOf { it.amount }
         val netBalance = totalGot - totalGave
 
-        val rowsFirstPage = 18
-        val rowsOtherPages = 26
-        val totalTransactions = transactions.size
-        val totalPages = if (totalTransactions <= rowsFirstPage) 1 else {
-            1 + ((totalTransactions - rowsFirstPage + rowsOtherPages - 1) / rowsOtherPages)
-        }
-
         val dateFormat = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
         val generatedTimestamp = dateFormat.format(Date())
 
-        var txnIndex = 0
+        val allPayerUids = (transactions.filter { !it.isIncome }.map { it.paidByUid } + members.keys).distinct()
+        val spendingByMember = allPayerUids.mapNotNull { uid ->
+            val spent = transactions.filter { !it.isIncome && it.paidByUid == uid }.sumOf { it.amount }
+            val member = members[uid]
+            val name = member?.name?.ifBlank { member.email.substringBefore("@") }
+                ?: if (uid.isNotBlank()) "Partner (${uid.take(4)})" else "Partner"
+            if (spent > 0.0 || (members.containsKey(uid) && allPayerUids.size <= 4)) {
+                Triple(name, spent, if (totalGave > 0) (spent / totalGave * 100) else 0.0)
+            } else null
+        }.sortedByDescending { it.second }
 
-        for (pageNumber in 1..totalPages) {
+        val memberKpiHeight = if (spendingByMember.size > 3) 58f else 46f
+        val footerTopY = PAGE_HEIGHT - MARGIN - 16f
+        val firstPageTableStartY = MARGIN + 74f + 54f + 12f + memberKpiHeight + 14f + 24f
+        val otherPageTableStartY = MARGIN + 36f + 24f
+
+        val tagMeasurePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+        val tagColumnMaxWidth = 96f
+
+        data class PreparedRow(
+            val expense: Expense,
+            val tagLines: List<String>,
+            val rowHeight: Float
+        )
+
+        val preparedRows = transactions.map { txn ->
+            val tagStr = TagUtils.formatTagsForReport(txn.tags)
+            val lines = if (tagStr.isEmpty()) {
+                listOf("-")
+            } else {
+                wrapTextToLines(tagStr, tagMeasurePaint, tagColumnMaxWidth, maxLines = 2)
+            }
+            val height = if (lines.size > 1) 30f else 22f
+            PreparedRow(txn, lines, height)
+        }
+
+        // Pre-paginate rows accurately using dynamic heights
+        val pages = mutableListOf<List<PreparedRow>>()
+        if (preparedRows.isEmpty()) {
+            pages.add(emptyList())
+        } else {
+            var currentPageRows = mutableListOf<PreparedRow>()
+            var currentY = firstPageTableStartY
+            for (row in preparedRows) {
+                if (currentPageRows.isNotEmpty() && currentY + row.rowHeight > footerTopY) {
+                    pages.add(currentPageRows)
+                    currentPageRows = mutableListOf()
+                    currentY = otherPageTableStartY
+                }
+                currentPageRows.add(row)
+                currentY += row.rowHeight
+            }
+            if (currentPageRows.isNotEmpty()) {
+                pages.add(currentPageRows)
+            }
+        }
+        val totalPages = pages.size
+
+        for (pageIdx in pages.indices) {
+            val pageNumber = pageIdx + 1
+            val pageRows = pages[pageIdx]
             val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
             val page = pdfDocument.startPage(pageInfo)
             val canvas = page.canvas
@@ -122,18 +176,6 @@ object PdfReportGenerator {
                 // -------------------------------------------------------------
                 // KPI: Total Spent by Each Member
                 // -------------------------------------------------------------
-                val allPayerUids = (transactions.filter { !it.isIncome }.map { it.paidByUid } + members.keys).distinct()
-                val spendingByMember = allPayerUids.mapNotNull { uid ->
-                    val spent = transactions.filter { !it.isIncome && it.paidByUid == uid }.sumOf { it.amount }
-                    val member = members[uid]
-                    val name = member?.name?.ifBlank { member.email.substringBefore("@") }
-                        ?: if (uid.isNotBlank()) "Partner (${uid.take(4)})" else "Partner"
-                    if (spent > 0.0 || (members.containsKey(uid) && allPayerUids.size <= 4)) {
-                        Triple(name, spent, if (totalGave > 0) (spent / totalGave * 100) else 0.0)
-                    } else null
-                }.sortedByDescending { it.second }
-
-                val memberKpiHeight = if (spendingByMember.size > 3) 58f else 46f
                 val memberCardRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + memberKpiHeight)
 
                 paint.color = Color.rgb(248, 250, 252)
@@ -190,6 +232,7 @@ object PdfReportGenerator {
             } else {
                 // Secondary Page Header
                 paint.color = Color.rgb(245, 247, 250)
+                paint.style = Paint.Style.FILL
                 canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 28f, paint)
 
                 textPaint.color = Color.rgb(55, 65, 81)
@@ -207,24 +250,26 @@ object PdfReportGenerator {
 
             // Table Header
             val tableTop = y
-            val tableWidth = PAGE_WIDTH - (MARGIN * 2)
             paint.color = Color.rgb(229, 231, 235)
+            paint.style = Paint.Style.FILL
             canvas.drawRect(MARGIN, tableTop, PAGE_WIDTH - MARGIN, tableTop + 24f, paint)
 
             textPaint.color = Color.rgb(17, 24, 39)
-            textPaint.textSize = 9.5f
+            textPaint.textSize = 9f
             textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
 
-            val colDate = MARGIN + 8f
-            val colType = MARGIN + 75f
-            val colParty = MARGIN + 130f
-            val colMode = MARGIN + 295f
-            val colHandled = MARGIN + 355f
-            val colAmount = PAGE_WIDTH - MARGIN - 8f
+            val colDate = MARGIN + 6f
+            val colType = MARGIN + 62f
+            val colParty = MARGIN + 114f
+            val colTags = MARGIN + 236f
+            val colMode = MARGIN + 340f
+            val colHandled = MARGIN + 394f
+            val colAmount = PAGE_WIDTH - MARGIN - 6f
 
             canvas.drawText("Date", colDate, tableTop + 16f, textPaint)
             canvas.drawText("Type", colType, tableTop + 16f, textPaint)
-            canvas.drawText("Party / Description", colParty, tableTop + 16f, textPaint)
+            canvas.drawText("Party", colParty, tableTop + 16f, textPaint)
+            canvas.drawText("Tags", colTags, tableTop + 16f, textPaint)
             canvas.drawText("Mode", colMode, tableTop + 16f, textPaint)
             canvas.drawText("Paid By", colHandled, tableTop + 16f, textPaint)
 
@@ -235,26 +280,25 @@ object PdfReportGenerator {
             y += 24f
 
             // Table Rows
-            val pageLimit = if (pageNumber == 1) rowsFirstPage else rowsOtherPages
-            val endIdx = minOf(txnIndex + pageLimit, totalTransactions)
-            if (totalTransactions == 0) {
+            if (pageRows.isEmpty()) {
                 textPaint.color = Color.GRAY
                 textPaint.textSize = 11f
                 textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
                 canvas.drawText("No transactions found for the selected period.", MARGIN + 12f, y + 24f, textPaint)
                 y += 40f
             } else {
-                for (i in txnIndex until endIdx) {
-                    val txn = transactions[i]
-                    val isEven = (i - txnIndex) % 2 == 0
-                    val rowHeight = 22f
+                pageRows.forEachIndexed { idx, prepared ->
+                    val txn = prepared.expense
+                    val isEven = idx % 2 == 0
+                    val rowHeight = prepared.rowHeight
 
                     if (isEven) {
                         paint.color = Color.rgb(249, 250, 251)
+                        paint.style = Paint.Style.FILL
                         canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + rowHeight, paint)
                     }
 
-                    textPaint.textSize = 9f
+                    textPaint.textSize = 8.5f
                     textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
 
                     // Date
@@ -273,25 +317,28 @@ object PdfReportGenerator {
                         canvas.drawText("YOU GAVE", colType, y + 14f, textPaint)
                     }
 
-                    // Party Name (truncated if too long)
+                    // Party Name (truncated cleanly to column width)
                     textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
                     textPaint.color = Color.rgb(17, 24, 39)
-                    var partyText = txn.supplierName
-                    if (partyText.length > 28) {
-                        partyText = partyText.substring(0, 26) + "..."
-                    }
+                    val partyText = truncateToWidth(txn.supplierName, textPaint, 116f)
                     canvas.drawText(partyText, colParty, y + 14f, textPaint)
 
+                    // Tags (1 or 2 wrapped lines in accent navy-blue)
+                    textPaint.textSize = 8f
+                    textPaint.color = if (txn.tags.isEmpty()) Color.rgb(148, 163, 184) else Color.rgb(47, 95, 138)
+                    prepared.tagLines.forEachIndexed { lineIdx, lineText ->
+                        canvas.drawText(lineText, colTags, y + 13.5f + (lineIdx * 10f), textPaint)
+                    }
+
                     // Mode
+                    textPaint.textSize = 8.5f
                     textPaint.color = Color.rgb(75, 85, 99)
-                    canvas.drawText(txn.paymentMode.ifBlank { "UPI" }, colMode, y + 14f, textPaint)
+                    val modeText = truncateToWidth(txn.paymentMode.ifBlank { "UPI" }, textPaint, 50f)
+                    canvas.drawText(modeText, colMode, y + 14f, textPaint)
 
                     // Handled By
                     val handler = members[txn.paidByUid]?.name?.ifBlank { members[txn.paidByUid]?.email } ?: "Partner"
-                    var handlerText = handler
-                    if (handlerText.length > 16) {
-                        handlerText = handlerText.substring(0, 14) + ".."
-                    }
+                    val handlerText = truncateToWidth(handler, textPaint, 60f)
                     canvas.drawText(handlerText, colHandled, y + 14f, textPaint)
 
                     // Amount
@@ -308,7 +355,6 @@ object PdfReportGenerator {
 
                     y += rowHeight
                 }
-                txnIndex = endIdx
             }
 
             // Footer
@@ -378,6 +424,67 @@ object PdfReportGenerator {
         textPaint.textSize = 14f
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         canvas.drawText(amountStr, x + 10f, y + 42f, textPaint)
+    }
+
+    private fun truncateToWidth(text: String, paint: Paint, maxWidth: Float): String {
+        if (text.isEmpty() || paint.measureText(text) <= maxWidth) return text
+        val ellipsis = "…"
+        val ellipsisWidth = paint.measureText(ellipsis)
+        if (ellipsisWidth >= maxWidth) return ellipsis
+        var end = text.length
+        while (end > 1 && paint.measureText(text, 0, end) + ellipsisWidth > maxWidth) {
+            end--
+        }
+        return text.substring(0, end).trimEnd() + ellipsis
+    }
+
+    private fun wrapTextToLines(
+        text: String,
+        paint: Paint,
+        maxWidth: Float,
+        maxLines: Int
+    ): List<String> {
+        if (text.isBlank()) return listOf("-")
+        if (paint.measureText(text) <= maxWidth || maxLines <= 1) {
+            return listOf(truncateToWidth(text, paint, maxWidth))
+        }
+
+        val tokens = text.split(", ").filter { it.isNotBlank() }
+        val lines = mutableListOf<String>()
+        var currentLine = ""
+
+        for (index in tokens.indices) {
+            val token = tokens[index]
+            val candidate = if (currentLine.isEmpty()) token else "$currentLine, $token"
+            if (paint.measureText(candidate) <= maxWidth) {
+                currentLine = candidate
+            } else {
+                if (currentLine.isEmpty()) {
+                    // Single token exceeds maxWidth
+                    if (lines.size == maxLines - 1) {
+                        val remaining = tokens.subList(index, tokens.size).joinToString(", ")
+                        lines.add(truncateToWidth(remaining, paint, maxWidth))
+                        return lines
+                    } else {
+                        lines.add(truncateToWidth(token, paint, maxWidth))
+                    }
+                } else {
+                    lines.add(currentLine)
+                    if (lines.size == maxLines - 1) {
+                        val remaining = tokens.subList(index, tokens.size).joinToString(", ")
+                        lines.add(truncateToWidth(remaining, paint, maxWidth))
+                        return lines
+                    } else {
+                        currentLine = token
+                    }
+                }
+            }
+        }
+
+        if (currentLine.isNotEmpty() && lines.size < maxLines) {
+            lines.add(truncateToWidth(currentLine, paint, maxWidth))
+        }
+        return if (lines.isEmpty()) listOf("-") else lines
     }
 
     fun openPdf(context: Context, file: File) {

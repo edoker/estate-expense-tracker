@@ -29,11 +29,38 @@ service cloud.firestore {
          (request.auth.uid in getProject(projectId).data.memberUids));
     }
 
+    function isValidProjectTags(data) {
+      return !('tags' in data) ||
+             (data.tags is list &&
+              data.tags.size() <= 100 &&
+              (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() > 0 && data.tags[0].size() <= 30)));
+    }
+
+    function isValidExpenseTags(data) {
+      return !('tags' in data) ||
+             (data.tags is list &&
+              data.tags.size() <= 20 &&
+              (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() > 0 && data.tags[0].size() <= 30)));
+    }
+
+    function isValidTagAudit(data) {
+      return data.entityType == "tag" &&
+             data.action in ["created", "updated", "deleted"] &&
+             data.entityId is string && data.entityId.size() > 0 && data.entityId.size() <= 128 &&
+             data.actorUid == request.auth.uid &&
+             data.actorName is string && data.actorName.size() > 0 && data.actorName.size() <= 100 &&
+             data.summary is string && data.summary.size() > 0 && data.summary.size() <= 500 &&
+             data.timestamp is timestamp && data.timestamp <= request.time &&
+             (!('changes' in data) || data.changes is map) &&
+             (!('snapshot' in data) || data.snapshot is map);
+    }
+
     function isValidProject(data) {
       return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
              data.adminUid is string && data.adminUid.size() > 0 &&
              data.memberUids is list && data.memberUids.size() > 0 && data.memberUids.size() <= 50 &&
              data.members is map &&
+             isValidProjectTags(data) &&
              data.createdAt is timestamp;
     }
 
@@ -147,7 +174,8 @@ service cloud.firestore {
                         request.resource.data.paidByUid in getProject(projectId).data.memberUids &&
                         request.resource.data.amount is number && request.resource.data.amount > 0 &&
                         request.resource.data.supplierName is string && request.resource.data.supplierName.size() > 0 &&
-                        request.resource.data.isDeleted == false;
+                        request.resource.data.isDeleted == false &&
+                        isValidExpenseTags(request.resource.data);
 
         // Update: only project members, updatedByUid == auth.uid, paidByUid in memberUids, amount > 0, enteredByUid & createdAt immutable
         allow update: if isProjectMember(projectId) &&
@@ -155,7 +183,8 @@ service cloud.firestore {
                         request.resource.data.paidByUid in getProject(projectId).data.memberUids &&
                         request.resource.data.amount is number && request.resource.data.amount > 0 &&
                         request.resource.data.enteredByUid == resource.data.enteredByUid &&
-                        request.resource.data.createdAt == resource.data.createdAt;
+                        request.resource.data.createdAt == resource.data.createdAt &&
+                        isValidExpenseTags(request.resource.data);
 
         // Delete: not allowed (soft delete only)
         allow delete: if false;
@@ -168,8 +197,12 @@ service cloud.firestore {
         // Read: project members only
         allow read: if isProjectMember(projectId);
 
-        // Writes: NEVER allowed from clients. Cloud Functions (Admin SDK) writes audits.
-        allow create, update, delete: if false;
+        // Create: project members may append tag audit records only; expense audits are written exclusively by Cloud Functions.
+        allow create: if isProjectMember(projectId) &&
+                        isValidTagAudit(request.resource.data);
+
+        // Update / Delete: NEVER allowed (read-only immutable audit log).
+        allow update, delete: if false;
       }
     }
 

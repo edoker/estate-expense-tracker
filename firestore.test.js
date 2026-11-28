@@ -148,11 +148,12 @@ test("projects collection: read and hard-delete enforcement", async () => {
   // Member Alice can read
   await assertSucceeds(aliceDb.collection("projects").doc("proj_1").get());
 
-  // Non-member Bob cannot read
+  // Non-member Bob cannot read or delete
   await assertFails(bobDb.collection("projects").doc("proj_1").get());
+  await assertFails(bobDb.collection("projects").doc("proj_1").delete());
 
-  // Hard delete is never allowed
-  await assertFails(aliceDb.collection("projects").doc("proj_1").delete());
+  // Project member Alice can delete project
+  await assertSucceeds(aliceDb.collection("projects").doc("proj_1").delete());
 });
 
 test("invites collection: admin invites, non-admin denied, invited user reads and accepts", async () => {
@@ -403,7 +404,7 @@ test("expenses subcollection: CRUD and invariants", async () => {
   );
 });
 
-test("audit subcollection: append-only, read-only for members, no update or delete", async () => {
+test("audit subcollection: tag audits append-only for members, expense audits denied for clients, no update or delete", async () => {
   const aliceDb = testEnv.authenticatedContext(userAlice.uid, {
     email: userAlice.email,
     email_verified: true,
@@ -420,14 +421,15 @@ test("audit subcollection: append-only, read-only for members, no update or dele
     members: {
       [userAlice.uid]: { name: "Alice", email: "alice@example.com", role: "admin" },
     },
-    createdAt: new Date(),
+    tags: ["cement", "stone"],
+    createdAt: new Date(Date.now() - 5000),
   });
 
-  const now = new Date();
+  const now = new Date(Date.now() - 1000);
 
-  // Alice logs audit entry
-  await assertSucceeds(
-    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_1").set({
+  // Client cannot directly create an expense audit entry (Cloud Functions only)
+  await assertFails(
+    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_exp_1").set({
       action: "created",
       entityType: "expense",
       entityId: "exp_1",
@@ -440,37 +442,76 @@ test("audit subcollection: append-only, read-only for members, no update or dele
     })
   );
 
-  // Alice can read audit trail
+  // Member Alice CAN append a valid tag audit entry
   await assertSucceeds(
-    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_1").get()
+    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_1").set({
+      action: "updated",
+      entityType: "tag",
+      entityId: "stone",
+      actorUid: userAlice.uid,
+      actorName: "Alice",
+      timestamp: now,
+      summary: "Alice renamed tag #stone to #granite across 3 entries",
+      changes: { tag: { from: "stone", to: "granite" } },
+      snapshot: { oldName: "stone", newName: "granite", affectedEntries: 3 },
+    })
   );
 
-  // Non-member Charlie cannot read or create audit entry
+  // Alice cannot spoof actorUid or pass future timestamp
   await assertFails(
-    charlieDb.collection("projects").doc("proj_1").collection("audit").doc("audit_1").get()
+    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_spoof").set({
+      action: "deleted",
+      entityType: "tag",
+      entityId: "cement",
+      actorUid: userBob.uid,
+      actorName: "Bob",
+      timestamp: now,
+      summary: "Spoofed actor",
+    })
   );
   await assertFails(
-    charlieDb.collection("projects").doc("proj_1").collection("audit").doc("audit_2").set({
-      action: "created",
-      entityType: "expense",
-      entityId: "exp_1",
+    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_future").set({
+      action: "deleted",
+      entityType: "tag",
+      entityId: "cement",
+      actorUid: userAlice.uid,
+      actorName: "Alice",
+      timestamp: new Date(Date.now() + 60000),
+      summary: "Future timestamp",
+    })
+  );
+
+  // Alice can read audit trail
+  await assertSucceeds(
+    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_1").get()
+  );
+
+  // Non-member Charlie cannot read or create tag audit entry
+  await assertFails(
+    charlieDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_1").get()
+  );
+  await assertFails(
+    charlieDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_2").set({
+      action: "deleted",
+      entityType: "tag",
+      entityId: "cement",
       actorUid: userCharlie.uid,
       actorName: "Charlie",
       timestamp: now,
-      summary: "Tampered audit entry",
+      summary: "Tampered tag audit entry",
     })
   );
 
   // Nobody can update audit entries
   await assertFails(
-    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_1").update({
+    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_1").update({
       summary: "Modified summary",
     })
   );
 
   // Nobody can delete audit entries
   await assertFails(
-    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_1").delete()
+    aliceDb.collection("projects").doc("proj_1").collection("audit").doc("audit_tag_1").delete()
   );
 });
 
@@ -590,4 +631,107 @@ test("project updates: non-admin member can update name but cannot modify member
     })
   );
 });
+
+test("project and expense tags: any member can create/rename/delete tags; invalid tags rejected", async () => {
+  const aliceDb = testEnv.authenticatedContext(userAlice.uid, {
+    email: userAlice.email,
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(userBob.uid, {
+    email: userBob.email,
+    email_verified: true,
+  }).firestore();
+  const charlieDb = testEnv.authenticatedContext(userCharlie.uid, {
+    email: userCharlie.email,
+    email_verified: true,
+  }).firestore();
+
+  const now = new Date(Date.now() - 2000);
+
+  // Alice creates project and adds Bob as member
+  await aliceDb.collection("projects").doc("proj_tags").set({
+    name: "Site A",
+    adminUid: userAlice.uid,
+    memberUids: [userAlice.uid],
+    members: {
+      [userAlice.uid]: { name: "Alice", email: "alice@example.com", role: "admin" },
+    },
+    tags: ["cement"],
+    createdAt: now,
+  });
+  await aliceDb.collection("projects").doc("proj_tags").update({
+    memberUids: [userAlice.uid, userBob.uid],
+    "members.user_bob": { name: "Bob", email: "bob@example.com", role: "member" },
+  });
+
+  // Non-admin member Bob can add, rename, and delete project tags
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_tags").update({
+      tags: ["cement", "labour", "stone"],
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_tags").update({
+      tags: ["cement", "labour", "granite"],
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_tags").update({
+      tags: ["cement", "labour"],
+    })
+  );
+
+  // Non-member Charlie cannot update project tags
+  await assertFails(
+    charlieDb.collection("projects").doc("proj_tags").update({
+      tags: ["hacked"],
+    })
+  );
+
+  // Invalid tags type rejected on project
+  await assertFails(
+    bobDb.collection("projects").doc("proj_tags").update({
+      tags: "not-a-list",
+    })
+  );
+
+  // Expense with valid tags succeeds
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_tags").collection("expenses").doc("exp_tagged").set({
+      supplierName: "Raju & Sons",
+      amount: 18000,
+      date: now,
+      paidByUid: userBob.uid,
+      enteredByUid: userBob.uid,
+      updatedByUid: userBob.uid,
+      type: "GAVE",
+      paymentMode: "UPI",
+      tags: ["labour", "stone"],
+      attachments: [],
+      isDeleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Expense update replacing renamed tag succeeds
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_tags").collection("expenses").doc("exp_tagged").update({
+      tags: ["labour", "granite"],
+      updatedAt: new Date(Date.now() - 500),
+      updatedByUid: userBob.uid,
+    })
+  );
+
+  // Expense with > 20 tags rejected
+  const tooManyTags = Array.from({ length: 21 }, (_, i) => `tag${i}`);
+  await assertFails(
+    bobDb.collection("projects").doc("proj_tags").collection("expenses").doc("exp_tagged").update({
+      tags: tooManyTags,
+      updatedAt: new Date(Date.now() - 500),
+      updatedByUid: userBob.uid,
+    })
+  );
+});
+
 
