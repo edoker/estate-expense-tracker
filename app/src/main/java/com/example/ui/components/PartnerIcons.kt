@@ -31,6 +31,7 @@ enum class PartnerIconType {
     AUDIT_EDITED, // pencil
     AUDIT_DELETED, // bin
     EXPORT_TRAY, // download tray arrow
+    IMPORT_TRAY, // upload tray arrow
     BACK,
     MORE_VERT,
     CLOSE,
@@ -54,8 +55,8 @@ fun PartnerIcon(
         PartnerIconType.AUDIT_EDITED, PartnerIconType.AUDIT_DELETED, PartnerIconType.SEARCH -> 2.6f
         PartnerIconType.TAB_EXPENSES, PartnerIconType.TAB_AUDIT, PartnerIconType.TAB_MEMBERS,
         PartnerIconType.MODE_UPI, PartnerIconType.MODE_CASH, PartnerIconType.MODE_CHEQUE,
-        PartnerIconType.MODE_NETBANKING, PartnerIconType.EXPORT_TRAY, PartnerIconType.PLUS,
-        PartnerIconType.PAPERCLIP -> 2.2f
+        PartnerIconType.MODE_NETBANKING, PartnerIconType.EXPORT_TRAY, PartnerIconType.IMPORT_TRAY,
+        PartnerIconType.PLUS, PartnerIconType.PAPERCLIP -> 2.2f
     }
 ) {
     Canvas(modifier = modifier.size(size)) {
@@ -82,6 +83,7 @@ fun PartnerIcon(
             PartnerIconType.AUDIT_EDITED -> drawPencil(tint, stroke, scale)
             PartnerIconType.AUDIT_DELETED -> drawBin(tint, stroke, scale)
             PartnerIconType.EXPORT_TRAY -> drawExportTray(tint, stroke, scale)
+            PartnerIconType.IMPORT_TRAY -> drawImportTray(tint, stroke, scale)
             PartnerIconType.BACK -> drawBackArrow(tint, stroke, scale)
             PartnerIconType.MORE_VERT -> drawMoreVert(tint, stroke, scale)
             PartnerIconType.CLOSE -> drawClose(tint, stroke, scale)
@@ -372,6 +374,24 @@ private fun DrawScope.drawExportTray(tint: Color, stroke: Stroke, s: Float) {
         moveTo(8f * s, 11f * s)
         lineTo(12f * s, 15f * s)
         lineTo(16f * s, 11f * s)
+    }
+    drawPath(path, tint, style = stroke)
+}
+
+// Import tray icon (upward arrow out of / into tray)
+private fun DrawScope.drawImportTray(tint: Color, stroke: Stroke, s: Float) {
+    val path = Path().apply {
+        // Tray
+        moveTo(4f * s, 15f * s)
+        lineTo(4f * s, 19.5f * s)
+        lineTo(20f * s, 19.5f * s)
+        lineTo(20f * s, 15f * s)
+        // Up arrow
+        moveTo(12f * s, 15f * s)
+        lineTo(12f * s, 4.5f * s)
+        moveTo(8f * s, 8.5f * s)
+        lineTo(12f * s, 4.5f * s)
+        lineTo(16f * s, 8.5f * s)
     }
     drawPath(path, tint, style = stroke)
 }

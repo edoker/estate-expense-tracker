@@ -1,5 +1,8 @@
 package com.example.ui.project
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.Audit
@@ -11,13 +14,20 @@ import com.example.data.model.User
 import com.example.data.repository.AuditRepository
 import com.example.data.repository.ExpenseRepository
 import com.example.data.repository.ProjectRepository
+import com.example.data.util.ExcelImportParseResult
+import com.example.data.util.ExcelImportParser
+import com.example.data.util.ExcelImportUiState
+import com.example.data.util.ImportValidationError
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class ProjectDetailViewModel(
     val projectId: String,
@@ -78,6 +88,9 @@ class ProjectDetailViewModel(
 
     private val _isProcessing = MutableStateFlow(false)
     val isProcessing: StateFlow<Boolean> = _isProcessing.asStateFlow()
+
+    private val _excelImportState = MutableStateFlow<ExcelImportUiState>(ExcelImportUiState.Idle)
+    val excelImportState: StateFlow<ExcelImportUiState> = _excelImportState.asStateFlow()
 
     fun selectTab(tabIndex: Int) {
         _selectedTab.value = tabIndex
@@ -370,5 +383,145 @@ class ProjectDetailViewModel(
 
     fun clearOperationMessage() {
         _operationMessage.value = null
+    }
+
+    fun resetExcelImportState() {
+        if (_excelImportState.value !is ExcelImportUiState.Importing) {
+            _excelImportState.value = ExcelImportUiState.Idle
+        }
+    }
+
+    fun parseExcelImport(context: Context, uri: Uri) {
+        val currentProj = project.value ?: return
+        val fileName = resolveFileName(context, uri)
+        _excelImportState.value = ExcelImportUiState.Parsing(fileName)
+
+        // Ensure current user's latest display name is reflected in member matching
+        val resolvedMembers = if (currentUser.displayName.isNotBlank()) {
+            currentProj.members.mapValues { (uid, member) ->
+                if (uid == currentUser.uid) member.copy(name = currentUser.displayName) else member
+            }
+        } else {
+            currentProj.members
+        }
+        val existingTags = currentProj.tags
+        val existingExpenses = expenses.value
+
+        viewModelScope.launch {
+            val parseResult = withContext(Dispatchers.IO) {
+                // Reject obvious non-.xlsx file extensions early with a clear message
+                val lowerName = fileName.lowercase(Locale.ENGLISH)
+                val hasDotExtension = lowerName.contains('.')
+                if (hasDotExtension && !lowerName.endsWith(".xlsx")) {
+                    return@withContext ExcelImportParseResult.ValidationFailure(
+                        listOf(
+                            ImportValidationError(
+                                rowNumber = null,
+                                column = "File Format",
+                                message = "Only Excel (.xlsx) files are supported. Selected file '$fileName' is not an .xlsx file."
+                            )
+                        )
+                    )
+                }
+
+                try {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: return@withContext ExcelImportParseResult.ValidationFailure(
+                            listOf(
+                                ImportValidationError(
+                                    rowNumber = null,
+                                    column = "File",
+                                    message = "Unable to open the selected file. Please choose an .xlsx file from your device."
+                                )
+                            )
+                        )
+                    stream.use { input ->
+                        ExcelImportParser.parseAndValidate(
+                            inputStream = input,
+                            members = resolvedMembers,
+                            existingProjectTags = existingTags,
+                            existingExpenses = existingExpenses
+                        )
+                    }
+                } catch (e: Exception) {
+                    ExcelImportParseResult.ValidationFailure(
+                        listOf(
+                            ImportValidationError(
+                                rowNumber = null,
+                                column = "File",
+                                message = e.localizedMessage ?: "Failed to read the selected .xlsx file."
+                            )
+                        )
+                    )
+                }
+            }
+
+            _excelImportState.value = when (parseResult) {
+                is ExcelImportParseResult.Success -> ExcelImportUiState.PreviewReady(fileName, parseResult)
+                is ExcelImportParseResult.ValidationFailure -> ExcelImportUiState.ValidationFailed(fileName, parseResult.errors)
+            }
+        }
+    }
+
+    fun confirmExcelImport(onSuccess: () -> Unit) {
+        val currentState = _excelImportState.value
+        val (fileName, parsedResult) = when (currentState) {
+            is ExcelImportUiState.PreviewReady -> currentState.fileName to currentState.result
+            is ExcelImportUiState.Error -> {
+                val retry = currentState.retryResult ?: return
+                currentState.fileName to retry
+            }
+            else -> return
+        }
+
+        _excelImportState.value = ExcelImportUiState.Importing(
+            fileName = fileName,
+            totalRows = parsedResult.rows.size
+        )
+
+        viewModelScope.launch {
+            val result = expenseRepository.importExpensesBatch(
+                projectId = projectId,
+                rows = parsedResult.rows,
+                newTagsToCreate = parsedResult.newTagsToCreate,
+                currentUserId = currentUser.uid
+            )
+
+            result.onSuccess { (importedCount, newTagsCount) ->
+                _excelImportState.value = ExcelImportUiState.Idle
+                val entryWord = if (importedCount == 1) "entry" else "entries"
+                val tagSuffix = if (newTagsCount > 0) {
+                    val tagWord = if (newTagsCount == 1) "new tag" else "new tags"
+                    " ($newTagsCount $tagWord added)"
+                } else {
+                    ""
+                }
+                _operationMessage.value = "Imported $importedCount $entryWord$tagSuffix"
+                onSuccess()
+            }.onFailure { error ->
+                _excelImportState.value = ExcelImportUiState.Error(
+                    fileName = fileName,
+                    message = error.localizedMessage ?: "Failed to import entries. Please try again.",
+                    retryResult = parsedResult
+                )
+            }
+        }
+    }
+
+    private fun resolveFileName(context: Context, uri: Uri): String {
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx != -1) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back to URI segment
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "Selected file.xlsx"
     }
 }

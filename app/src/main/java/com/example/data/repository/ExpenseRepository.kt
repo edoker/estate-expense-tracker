@@ -6,7 +6,9 @@ import com.example.data.model.Expense
 import com.example.data.model.ExpenseAttachment
 import com.example.data.model.ProjectMember
 import com.example.data.util.AttachmentManager
+import com.example.data.util.ExcelImportParser
 import com.example.data.util.OperationType
+import com.example.data.util.ParsedImportExpense
 import com.example.data.util.TagUtils
 import com.example.data.util.formatDate
 import com.example.data.util.formatIndianCurrency
@@ -17,6 +19,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
@@ -354,6 +357,103 @@ class ExpenseRepository(
             Result.success(Unit)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically imports validated ledger entries from an Excel (.xlsx) spreadsheet and
+     * auto-creates any new tags in the project's shared tag list in a single Firestore WriteBatch.
+     */
+    suspend fun importExpensesBatch(
+        projectId: String,
+        rows: List<ParsedImportExpense>,
+        newTagsToCreate: List<String>,
+        currentUserId: String
+    ): Result<Pair<Int, Int>> {
+        val authUid = requireUserId()
+        val effectiveUid = currentUserId.ifBlank { authUid }
+
+        if (rows.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No entries to import."))
+        }
+        if (rows.size > ExcelImportParser.MAX_IMPORT_ROWS) {
+            return Result.failure(
+                IllegalArgumentException("Cannot import more than ${ExcelImportParser.MAX_IMPORT_ROWS} entries at once.")
+            )
+        }
+
+        val projectRef = db.collection("projects").document(projectId)
+        val expensesCol = projectRef.collection("expenses")
+
+        return try {
+            val batch = db.batch()
+            var addedTagsCount = 0
+
+            // Auto-create any new normalized tags on the project document in the same atomic batch
+            val normalizedNewTags = TagUtils.normalizeTagList(newTagsToCreate, TagUtils.MAX_PROJECT_TAGS)
+            if (normalizedNewTags.isNotEmpty()) {
+                val projectSnap = projectRef.get().await()
+                val existingTags = (projectSnap.get("tags") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    ?.let { TagUtils.normalizeTagList(it, TagUtils.MAX_PROJECT_TAGS) }
+                    ?: emptyList()
+                val existingSet = existingTags.toSet()
+                val trulyNew = normalizedNewTags.filter { it !in existingSet }
+                if (existingTags.size + trulyNew.size > TagUtils.MAX_PROJECT_TAGS) {
+                    return Result.failure(
+                        IllegalStateException("Importing these tags would exceed the project limit of ${TagUtils.MAX_PROJECT_TAGS} tags.")
+                    )
+                }
+                if (trulyNew.isNotEmpty()) {
+                    batch.update(projectRef, "tags", existingTags + trulyNew)
+                    addedTagsCount = trulyNew.size
+                }
+            }
+
+            // Queue every validated expense document
+            for (row in rows) {
+                val cleanSupplier = row.supplierName.trim()
+                if (cleanSupplier.isBlank()) {
+                    return Result.failure(IllegalArgumentException("Row ${row.rowNumber}: Party / Description is required."))
+                }
+                if (row.amount <= 0.0) {
+                    return Result.failure(IllegalArgumentException("Row ${row.rowNumber}: Amount must be greater than zero."))
+                }
+                if (row.paidByUid.isBlank()) {
+                    return Result.failure(IllegalArgumentException("Row ${row.rowNumber}: Paid By member is required."))
+                }
+
+                val normalizedRowTags = TagUtils.normalizeTagList(row.tags)
+                val docRef = expensesCol.document()
+                val data = hashMapOf<String, Any?>(
+                    "supplierName" to cleanSupplier,
+                    "supplierPhone" to null,
+                    "amount" to row.amount,
+                    "date" to row.date,
+                    "paidByUid" to row.paidByUid,
+                    "enteredByUid" to effectiveUid,
+                    "note" to row.note?.trim()?.ifBlank { null },
+                    "type" to row.type,
+                    "paymentMode" to row.paymentMode.ifBlank { "UPI" },
+                    "tags" to normalizedRowTags,
+                    "attachments" to emptyList<Map<String, Any?>>(),
+                    "isDeleted" to false,
+                    "deletedByUid" to null,
+                    "deletedAt" to null,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                    "updatedByUid" to effectiveUid
+                )
+                batch.set(docRef, data)
+            }
+
+            batch.commit().await()
+            Result.success(rows.size to addedTagsCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "projects/$projectId/expenses")
             Result.failure(e)
         }
     }

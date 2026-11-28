@@ -1,5 +1,6 @@
 package com.example.ui.project
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,7 @@ import com.example.data.model.Expense
 import com.example.data.model.ExpenseAttachment
 import com.example.data.model.Invite
 import com.example.data.model.Project
+import com.example.data.util.ExcelImportUiState
 import com.example.ui.components.DangerousHoldButton
 import com.example.ui.components.PartnerBottomSheet
 import com.example.ui.components.PartnerIcon
@@ -63,6 +65,7 @@ fun ProjectDetailScreen(
     pendingInvites: List<Invite>,
     selectedTab: Int,
     operationMessage: String?,
+    excelImportState: ExcelImportUiState = ExcelImportUiState.Idle,
     onSelectTab: (Int) -> Unit,
     onGenerateExpenseId: () -> String,
     onCreateExpense: (
@@ -100,6 +103,9 @@ fun ProjectDetailScreen(
     onCancelInvite: (String) -> Unit,
     onRemoveMember: (targetUid: String, memberName: String) -> Unit,
     onDeleteProject: () -> Unit,
+    onPickExcelImport: (Uri) -> Unit = {},
+    onConfirmExcelImport: (onSuccess: () -> Unit) -> Unit = {},
+    onResetExcelImport: () -> Unit = {},
     onClearOperationMessage: () -> Unit,
     onNavigateBack: () -> Unit
 ) {
@@ -111,6 +117,7 @@ fun ProjectDetailScreen(
 
     var showInviteDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
     var showManageTagsSheet by remember { mutableStateOf(false) }
     var showDeleteProjectSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -280,6 +287,23 @@ fun ProjectDetailScreen(
                             )
 
                             DropdownMenuItem(
+                                text = { Text("Import Excel (.xlsx)", style = typography.body, color = colors.text) },
+                                leadingIcon = {
+                                    PartnerIcon(
+                                        type = PartnerIconType.IMPORT_TRAY,
+                                        tint = colors.accent,
+                                        size = 18.dp
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onResetExcelImport()
+                                    showImportDialog = true
+                                },
+                                modifier = Modifier.testTag("menu_import_excel")
+                            )
+
+                            DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = "Delete Project",
@@ -421,6 +445,25 @@ fun ProjectDetailScreen(
             transactions = expenses,
             members = resolvedMembers,
             onDismiss = { showExportDialog = false }
+        )
+    }
+
+    if (showImportDialog) {
+        ImportExcelBottomSheet(
+            projectName = project.name,
+            members = resolvedMembers,
+            currentUserName = currentUserName,
+            importState = excelImportState,
+            onFileSelected = onPickExcelImport,
+            onConfirmImport = {
+                onConfirmExcelImport {
+                    showImportDialog = false
+                }
+            },
+            onDismiss = {
+                showImportDialog = false
+                onResetExcelImport()
+            }
         )
     }
 }

@@ -166,6 +166,7 @@ fun AppNavigation(
                     val pendingInvites by detailViewModel.pendingInvites.collectAsStateWithLifecycle()
                     val selectedTab by detailViewModel.selectedTab.collectAsStateWithLifecycle()
                     val operationMessage by detailViewModel.operationMessage.collectAsStateWithLifecycle()
+                    val excelImportState by detailViewModel.excelImportState.collectAsStateWithLifecycle()
 
                     ProjectDetailScreen(
                         currentUserId = state.user.uid,
@@ -176,6 +177,7 @@ fun AppNavigation(
                         pendingInvites = pendingInvites,
                         selectedTab = selectedTab,
                         operationMessage = operationMessage,
+                        excelImportState = excelImportState,
                         onSelectTab = { detailViewModel.selectTab(it) },
                         onGenerateExpenseId = { detailViewModel.generateExpenseId() },
                         onCreateExpense = { supplier, phone, amount, date, paidBy, note, type, mode, tags, attachments, expenseId ->
@@ -214,6 +216,15 @@ fun AppNavigation(
                                 android.widget.Toast.makeText(context, "Project deleted successfully", android.widget.Toast.LENGTH_SHORT).show()
                                 navController.popBackStack()
                             }
+                        },
+                        onPickExcelImport = { uri ->
+                            detailViewModel.parseExcelImport(context, uri)
+                        },
+                        onConfirmExcelImport = { onSuccess ->
+                            detailViewModel.confirmExcelImport(onSuccess)
+                        },
+                        onResetExcelImport = {
+                            detailViewModel.resetExcelImportState()
                         },
                         onClearOperationMessage = { detailViewModel.clearOperationMessage() },
                         onNavigateBack = {
