@@ -28,7 +28,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -257,7 +256,6 @@ fun TagPickerBottomSheet(
 ) {
     val colors = PartnerTheme.colors
     val typography = PartnerTheme.typography
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val searchFocusRequester = remember { FocusRequester() }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -299,7 +297,6 @@ fun TagPickerBottomSheet(
 
     PartnerBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         testTag = "tag_picker_sheet"
     ) {
         Column(
@@ -519,7 +516,6 @@ fun ManageTagsBottomSheet(
     val colors = PartnerTheme.colors
     val typography = PartnerTheme.typography
     val dimens = PartnerTheme.dimens
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var newTagInput by remember { mutableStateOf("") }
     var newTagError by remember { mutableStateOf<String?>(null) }
@@ -551,7 +547,6 @@ fun ManageTagsBottomSheet(
 
     PartnerBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         testTag = "manage_tags_sheet"
     ) {
         Column(
@@ -1037,7 +1032,6 @@ fun TagFilterBottomSheet(
     val colors = PartnerTheme.colors
     val typography = PartnerTheme.typography
     val dimens = PartnerTheme.dimens
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var draftSelected by remember(initialSelectedTags) { mutableStateOf(initialSelectedTags) }
     var draftMatchMode by remember(initialMatchMode) { mutableStateOf(initialMatchMode) }
@@ -1082,7 +1076,6 @@ fun TagFilterBottomSheet(
 
     PartnerBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         testTag = "tag_filter_sheet"
     ) {
         Column(

@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +49,6 @@ fun AuditTrailTab(
     val dimens = PartnerTheme.dimens
 
     var selectedAuditForDetail by remember { mutableStateOf<Audit?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // Group audit entries by date
     val groupedAudits = remember(auditTrail) {
@@ -223,7 +221,6 @@ fun AuditTrailTab(
     if (selectedAuditForDetail != null) {
         AuditDetailBottomSheet(
             audit = selectedAuditForDetail!!,
-            sheetState = sheetState,
             onDismiss = { selectedAuditForDetail = null }
         )
     }

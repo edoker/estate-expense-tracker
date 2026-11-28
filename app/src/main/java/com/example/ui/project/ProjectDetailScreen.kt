@@ -24,7 +24,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -480,14 +479,11 @@ private fun DeleteProjectBottomSheet(
 ) {
     val colors = PartnerTheme.colors
     val typography = PartnerTheme.typography
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     var typedName by remember { mutableStateOf("") }
     val isMatch = typedName.trim().equals(projectName.trim(), ignoreCase = true)
 
     PartnerBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         testTag = "delete_project_sheet"
     ) {
         Column(

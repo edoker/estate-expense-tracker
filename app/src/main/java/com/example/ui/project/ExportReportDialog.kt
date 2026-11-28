@@ -22,7 +22,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -81,7 +80,6 @@ fun ExportReportDialog(
     val colors = PartnerTheme.colors
     val typography = PartnerTheme.typography
     val dimens = PartnerTheme.dimens
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var selectedFormat by remember { mutableStateOf(ExportFormat.PDF) }
     var selectedPreset by remember { mutableStateOf(DateRangePreset.THIS_MONTH) }
@@ -153,7 +151,6 @@ fun ExportReportDialog(
 
     PartnerBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         testTag = "export_report_dialog"
     ) {
         Column(

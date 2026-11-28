@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -41,7 +40,6 @@ import java.util.Locale
 @Composable
 fun AuditDetailBottomSheet(
     audit: Audit,
-    sheetState: SheetState,
     onDismiss: () -> Unit
 ) {
     val colors = PartnerTheme.colors
@@ -130,7 +128,6 @@ fun AuditDetailBottomSheet(
 
     PartnerBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         testTag = "audit_detail_bottom_sheet"
     ) {
         Column(

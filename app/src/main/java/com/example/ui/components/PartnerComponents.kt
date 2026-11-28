@@ -6,7 +6,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +30,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -40,8 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -50,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.util.formatIndianCurrency
@@ -532,18 +542,46 @@ fun PartnerInputField(
 }
 
 /**
- * Bottom Sheet container matching the theme tokens: 24dp top corners, sheet color, border
+ * Sheet state for app modals that disables swipe-down / drag dismissal.
+ * Modals dismiss only via the system Back button or explicit Cancel/Close controls.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberPartnerSheetState(): SheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { targetValue -> targetValue != SheetValue.Hidden }
+)
+
+/**
+ * Bottom Sheet container matching the theme tokens: 24dp top corners, sheet color, border.
+ * Swipe-down dismissal is disabled and the drag handle pill is omitted.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PartnerBottomSheet(
     onDismissRequest: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberPartnerSheetState(),
+    dismissOnBackPress: Boolean = true,
     testTag: String = "partner_bottom_sheet",
     content: @Composable () -> Unit
 ) {
     val colors = PartnerTheme.colors
     val dimens = PartnerTheme.dimens
+
+    val consumeSheetDragNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset = Offset(x = 0f, y = available.y)
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity
+            ): Velocity = Velocity(x = 0f, y = available.y)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -551,18 +589,22 @@ fun PartnerBottomSheet(
         shape = RoundedCornerShape(topStart = dimens.sheetTopRadius, topEnd = dimens.sheetTopRadius),
         containerColor = colors.sheet,
         scrimColor = colors.modalOverlay,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 12.dp)
-                    .size(width = 36.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(colors.border)
-            )
-        },
+        dragHandle = null,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissOnBackPress),
         modifier = Modifier.testTag(testTag)
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .nestedScroll(consumeSheetDragNestedScroll)
+                .draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { /* Absorb vertical sheet drags */ }
+                )
+                .padding(top = 24.dp)
+        ) {
+            content()
+        }
     }
 }
 

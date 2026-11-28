@@ -42,7 +42,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -112,7 +111,6 @@ fun ExpenseFormDialog(
     val colors = PartnerTheme.colors
     val typography = PartnerTheme.typography
     val dimens = PartnerTheme.dimens
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val effectiveExpenseId = remember {
         initialExpense?.id?.ifBlank { null } ?: targetExpenseId.ifBlank { UUID.randomUUID().toString() }
@@ -266,7 +264,6 @@ fun ExpenseFormDialog(
 
     PartnerBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         testTag = "expense_form_dialog"
     ) {
         Column(
