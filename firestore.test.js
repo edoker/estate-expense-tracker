@@ -734,4 +734,165 @@ test("project and expense tags: any member can create/rename/delete tags; invali
   );
 });
 
+test("invites re-invite flow: admin can re-invite removed member and declined user; member can re-join", async () => {
+  const aliceDb = testEnv.authenticatedContext(userAlice.uid, {
+    email: userAlice.email,
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(userBob.uid, {
+    email: userBob.email,
+    email_verified: true,
+  }).firestore();
+  const charlieDb = testEnv.authenticatedContext(userCharlie.uid, {
+    email: userCharlie.email,
+    email_verified: true,
+  }).firestore();
+
+  const now = new Date(Date.now() - 2000);
+
+  // 1. Alice creates project
+  await aliceDb.collection("projects").doc("proj_reinvite").set({
+    name: "Solar Site",
+    adminUid: userAlice.uid,
+    memberUids: [userAlice.uid],
+    members: {
+      [userAlice.uid]: { name: "Alice", email: "alice@example.com", role: "admin" },
+    },
+    createdAt: now,
+  });
+
+  // 2. Alice invites Bob
+  const bobInviteId = "proj_reinvite_bob@example.com";
+  await assertSucceeds(
+    aliceDb.collection("invites").doc(bobInviteId).set({
+      projectId: "proj_reinvite",
+      projectName: "Solar Site",
+      invitedEmail: "bob@example.com",
+      invitedByUid: userAlice.uid,
+      invitedByName: "Alice",
+      status: "pending",
+      createdAt: now,
+    })
+  );
+
+  // 3. Bob accepts invite and joins project (leaves invite doc with status: "accepted")
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_reinvite").update({
+      memberUids: [userAlice.uid, userBob.uid],
+      "members.user_bob": { name: "Bob", email: "bob@example.com", role: "member" },
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("invites").doc(bobInviteId).update({ status: "accepted" })
+  );
+
+  // 4. Alice removes Bob from project (without deleting old invite doc — simulates previously removed member)
+  await assertSucceeds(
+    aliceDb.collection("projects").doc("proj_reinvite").update({
+      memberUids: [userAlice.uid],
+      members: {
+        [userAlice.uid]: { name: "Alice", email: "alice@example.com", role: "admin" },
+      },
+    })
+  );
+
+  // Bob can no longer read the project
+  await assertFails(bobDb.collection("projects").doc("proj_reinvite").get());
+
+  // 5. Non-admin Charlie cannot overwrite Bob's invite back to pending
+  await assertFails(
+    charlieDb.collection("invites").doc(bobInviteId).set({
+      projectId: "proj_reinvite",
+      projectName: "Solar Site",
+      invitedEmail: "bob@example.com",
+      invitedByUid: userCharlie.uid,
+      invitedByName: "Charlie",
+      status: "pending",
+      createdAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin cannot forge status "accepted" on an invite update
+  await assertFails(
+    aliceDb.collection("invites").doc(bobInviteId).set({
+      projectId: "proj_reinvite",
+      projectName: "Solar Site",
+      invitedEmail: "bob@example.com",
+      invitedByUid: userAlice.uid,
+      invitedByName: "Alice",
+      status: "accepted",
+      createdAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin cannot change invitedEmail on an existing invite doc
+  await assertFails(
+    aliceDb.collection("invites").doc(bobInviteId).set({
+      projectId: "proj_reinvite",
+      projectName: "Solar Site",
+      invitedEmail: "charlie@example.com",
+      invitedByUid: userAlice.uid,
+      invitedByName: "Alice",
+      status: "pending",
+      createdAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 6. Admin Alice CAN re-invite Bob even though the prior accepted invite doc still exists
+  await assertSucceeds(
+    aliceDb.collection("invites").doc(bobInviteId).set({
+      projectId: "proj_reinvite",
+      projectName: "Solar Site",
+      invitedEmail: "bob@example.com",
+      invitedByUid: userAlice.uid,
+      invitedByName: "Alice",
+      status: "pending",
+      createdAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 7. Bob can accept the new invite and re-join the project
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_reinvite").update({
+      memberUids: [userAlice.uid, userBob.uid],
+      "members.user_bob": { name: "Bob", email: "bob@example.com", role: "member" },
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("invites").doc(bobInviteId).update({ status: "accepted" })
+  );
+
+  // Bob is a member again and can read the project
+  await assertSucceeds(bobDb.collection("projects").doc("proj_reinvite").get());
+
+  // 8. Declined invite can also be re-sent by admin
+  const charlieInviteId = "proj_reinvite_charlie@example.com";
+  await assertSucceeds(
+    aliceDb.collection("invites").doc(charlieInviteId).set({
+      projectId: "proj_reinvite",
+      projectName: "Solar Site",
+      invitedEmail: "charlie@example.com",
+      invitedByUid: userAlice.uid,
+      invitedByName: "Alice",
+      status: "pending",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("invites").doc(charlieInviteId).update({ status: "declined" })
+  );
+  await assertSucceeds(
+    aliceDb.collection("invites").doc(charlieInviteId).set({
+      projectId: "proj_reinvite",
+      projectName: "Solar Site",
+      invitedEmail: "charlie@example.com",
+      invitedByUid: userAlice.uid,
+      invitedByName: "Alice",
+      status: "pending",
+      createdAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+
 

@@ -223,11 +223,23 @@ service cloud.firestore {
                       request.resource.data.status == "pending" &&
                       isValidInvite(request.resource.data);
 
-      // Update: only the invited user, only to change status to "accepted" or "declined"
-      allow update: if isAuthenticated() &&
-                      isInvitedUser(resource.data) &&
-                      request.resource.data.status in ["accepted", "declined"] &&
-                      request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]);
+      // Update:
+      // 1. Invited user changing status to "accepted" or "declined" (only modifying status)
+      // 2. Project admin re-inviting (resetting an existing invite back to "pending" for the same project & email)
+      allow update: if isAuthenticated() && (
+                      (isInvitedUser(resource.data) &&
+                       request.resource.data.status in ["accepted", "declined"] &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"])) ||
+                      ('projectId' in resource.data &&
+                       'invitedEmail' in resource.data &&
+                       isValidInvite(request.resource.data) &&
+                       request.resource.data.projectId == resource.data.projectId &&
+                       request.resource.data.invitedEmail.lower() == resource.data.invitedEmail.lower() &&
+                       exists(/databases/$(database)/documents/projects/$(resource.data.projectId)) &&
+                       getProject(resource.data.projectId).data.adminUid == request.auth.uid &&
+                       request.resource.data.invitedByUid == request.auth.uid &&
+                       request.resource.data.status == "pending")
+                    );
 
       // Delete: only the project admin
       allow delete: if isAuthenticated() &&

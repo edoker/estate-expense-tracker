@@ -266,8 +266,10 @@ class ProjectRepository(
 
             inviteRef.set(inviteData).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, inviteRef.path)
+            handleFirestoreError(e, OperationType.WRITE, inviteRef.path)
             Result.failure(e)
         }
     }
@@ -341,12 +343,29 @@ class ProjectRepository(
                 return Result.failure(IllegalStateException("Cannot remove the project admin."))
             }
 
+            val rawMembers = snapshot.get("members") as? Map<*, *>
+            val targetMemberData = rawMembers?.get(targetUid) as? Map<*, *>
+            val targetEmail = (targetMemberData?.get("email") as? String)?.lowercase()?.trim().orEmpty()
+
             projectRef.update(
                 "memberUids", FieldValue.arrayRemove(targetUid),
                 "members.$targetUid", FieldValue.delete()
             ).await()
 
+            // Best-effort cleanup of any prior invite doc for this member so future re-invites start fresh
+            if (targetEmail.isNotBlank()) {
+                try {
+                    db.collection("invites").document("${projectId}_${targetEmail}").delete().await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Non-fatal if no prior invite document exists
+                }
+            }
+
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, projectRef.path)
             Result.failure(e)
